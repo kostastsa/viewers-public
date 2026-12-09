@@ -162,6 +162,17 @@ td.acts{text-align:right;white-space:nowrap}
 .chatIn textarea:focus{border-color:var(--accent)}
 .chatIn button{border-color:var(--accent);color:var(--accent);padding:0 12px}
 .chatIn button.stop{border-color:var(--warn);color:var(--warn)}
+/* the Aa menu: the fonts and the sizes of the plate (fontMenu in shell.js), as the Aa menu of mdview */
+#fontMenu{position:fixed;z-index:30;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 12px;
+  box-shadow:var(--shadow);display:grid;grid-template-columns:auto auto;gap:8px 12px;align-items:center;font-size:12px}
+#fontMenu[hidden]{display:none}
+#fontMenu .lab{color:var(--muted)}
+#fontMenu .seg{display:flex}
+#fontMenu .seg button{font-size:11.5px;padding:2px 9px;margin-left:-1px;border-radius:0}
+#fontMenu .seg button:first-child{border-radius:6px 0 0 6px;margin-left:0}
+#fontMenu .seg button:last-child{border-radius:0 6px 6px 0}
+#fontMenu .seg button.on{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+#fontMenu .note{grid-column:1/-1;color:var(--muted);font-size:11px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
@@ -174,6 +185,7 @@ td.acts{text-align:right;white-space:nowrap}
   <span class="grow"></span>
   <span id="tools" hidden>
     <button id="themeBtn" type="button" title="Light, dark, or as the system">◐ Auto</button>
+    <button id="fontBtn" type="button" title="The fonts and the sizes of the titles and the text of the plate" aria-haspopup="true">Aa</button>
     <button id="keepBtn" type="button" title="Keep this plate: it is not deleted">Keep</button>
     <button id="exportBtn" type="button" title="Save one HTML file with the data inside. For a PDF, push ⌘/Ctrl+P.">Export</button>
     <button id="deleteBtn" type="button" class="danger" title="Delete this plate now">Delete</button>
@@ -182,6 +194,7 @@ td.acts{text-align:right;white-space:nowrap}
   </span>
 </header>
 <div id="err"></div>
+<div id="fontMenu" role="dialog" aria-label="Fonts" hidden></div>
 <div class="shell">
   <div id="stage"></div>
   <aside id="side">

@@ -12,6 +12,7 @@
   --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --serif: var(--display); --sans: var(--body);
+  --pv-title: 1; --pv-text: 1;  /* the sizes of the titles and of the text: the Aa menu of the frame sets them */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
@@ -32,7 +33,7 @@
 /* A deck (deck.css) gets only the tokens above: its own stylesheet gives the look. */
 *, *::before, *::after { box-sizing: border-box }
 html, body { margin: 0 }
-body { background: var(--bg); color: var(--fg); font: 15px/1.5 var(--body); -webkit-font-smoothing: antialiased }
+body { background: var(--bg); color: var(--fg); font: calc(15px * var(--pv-text))/1.5 var(--body); -webkit-font-smoothing: antialiased }
 a { color: var(--accent) }
 code, kbd { font-family: var(--mono); font-size: .86em }
 button { font: inherit; color: inherit; cursor: pointer }
@@ -47,59 +48,104 @@ img { max-width: 100% }
 
 /* the head of the page */
 header { display: grid; gap: 8px }
-.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted) }
+.eyebrow { font-family: var(--mono); font-size: calc(12px * var(--pv-text)); letter-spacing: .06em; text-transform: uppercase; color: var(--muted) }
 h1, h2, h3 { font-family: var(--display); font-weight: 600; line-height: 1.15; margin: 0; text-wrap: balance }
-h1 { font-size: clamp(26px, 4vw, 36px); line-height: 1.1 }
-h2 { font-size: 22px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap }
-h3 { font-size: 17px }
+h1 { font-size: calc(clamp(26px, 4vw, 36px) * var(--pv-title)); line-height: 1.1 }
+h2 { font-size: calc(22px * var(--pv-title)); display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap }
+h3 { font-size: calc(17px * var(--pv-title)) }
 .lede { max-width: 72ch; margin: 0; color: var(--muted) }
 p { margin: 0 }
-.tag { font-family: var(--mono); font-size: 12px; font-weight: 500; color: var(--accent); background: var(--accent-soft); padding: 2px 8px; border-radius: 4px }
+.tag { font-family: var(--mono); font-size: calc(12px * var(--pv-text)); font-weight: 500; color: var(--accent); background: var(--accent-soft); padding: 2px 8px; border-radius: 4px }
 .tag.bad { color: var(--danger); background: var(--danger-soft) }
 .tag.good { color: var(--good); background: var(--good-soft) }
 
 /* controls: a row of labelled controls */
 .controls { display: flex; flex-wrap: wrap; gap: 20px 32px; align-items: flex-start }
 .ctl { display: grid; gap: 8px; min-width: 0 }
-.ctl-label { font-family: var(--mono); font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted) }
+.ctl-label { font-family: var(--mono); font-size: calc(12px * var(--pv-text)); letter-spacing: .05em; text-transform: uppercase; color: var(--muted) }
 .pv-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface) }
-.pv-seg button { border: 0; background: transparent; padding: 8px 14px; font-size: 14px }
+.pv-seg button { border: 0; background: transparent; padding: 8px 14px; font-size: calc(14px * var(--pv-text)) }
 .pv-seg button + button { border-left: 1px solid var(--line) }
 .pv-seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600 }
-select, .pv-select { font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg) }
+select, .pv-select { font: inherit; font-size: calc(14px * var(--pv-text)); padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg) }
 /* a grid of settings: a header row, row labels, and buttons with aria-pressed */
 .cells { display: grid; grid-template-columns: auto repeat(var(--n, 3), minmax(0, 1fr)); gap: 6px; align-items: center }
-.cells .h { font-family: var(--mono); font-size: 12px; color: var(--muted); text-align: center }
-.cells .rh { font-family: var(--mono); font-size: 12px; color: var(--muted); padding-right: 6px; white-space: nowrap }
-.cells button { font-family: var(--mono); font-size: 13px; padding: 8px 12px; border: 1px solid var(--line); background: var(--surface); border-radius: 6px }
+.cells .h { font-family: var(--mono); font-size: calc(12px * var(--pv-text)); color: var(--muted); text-align: center }
+.cells .rh { font-family: var(--mono); font-size: calc(12px * var(--pv-text)); color: var(--muted); padding-right: 6px; white-space: nowrap }
+.cells button { font-family: var(--mono); font-size: calc(13px * var(--pv-text)); padding: 8px 12px; border: 1px solid var(--line); background: var(--surface); border-radius: 6px }
 .cells button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg) }
 
-/* blocks */
-.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 10px; min-width: 0 }
+/* blocks. A block in a grid gets min-width: 0, so a wide table scrolls in its box and does not go over the next block.
+   A panel keeps its rows at the top when the panel next to it is taller. */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 10px; min-width: 0;
+  grid-template-columns: minmax(0, 1fr); align-content: start }
+.panel > *, .row2 > *, .row3 > *, .cols > *, .kpis > *, .ctl > * { min-width: 0 }
 .cols { display: grid; gap: 28px }
 .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 20px }
 .row3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px }
 .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px }
-.kpi .l { font-family: var(--mono); font-size: 11.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted) }
-.kpi .v { font-family: var(--display); font-weight: 600; font-size: 26px; font-variant-numeric: tabular-nums }
-.kpi .v small { font: 500 13px var(--body); color: var(--muted); margin-left: 3px }
-.kpi .s { font-size: 13px; color: var(--muted) }
-.note { font-size: 13px; color: var(--muted) }
+.kpi .l { font-family: var(--mono); font-size: calc(11.5px * var(--pv-text)); letter-spacing: .05em; text-transform: uppercase; color: var(--muted) }
+.kpi .v { font-family: var(--display); font-weight: 600; font-size: calc(26px * var(--pv-title)); font-variant-numeric: tabular-nums }
+.kpi .v small { font: 500 calc(13px * var(--pv-text)) var(--body); color: var(--muted); margin-left: 3px }
+.kpi .s { font-size: calc(13px * var(--pv-text)); color: var(--muted) }
+.note { font-size: calc(13px * var(--pv-text)); color: var(--muted) }
 .note b { color: var(--danger); font-weight: 500 }
-footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 16px; display: grid; gap: 6px }
+footer { font-size: calc(13px * var(--pv-text)); color: var(--muted); border-top: 1px solid var(--line); padding-top: 16px; display: grid; gap: 6px }
 
 /* figures: the image on a white plate (most figures have a white ground), a click opens it large */
 .pv-figure { margin: 0; background: var(--plate); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; display: grid }
 .pv-figure img { display: block; width: 100%; height: auto; cursor: zoom-in }
-.pv-figure figcaption { font-size: 13px; color: var(--muted); padding: 8px 10px; background: var(--surface); border-top: 1px solid var(--line) }
+.pv-figure figcaption { font-size: calc(13px * var(--pv-text)); color: var(--muted); padding: 8px 10px; background: var(--surface); border-top: 1px solid var(--line) }
 .pv-figure.plain { background: transparent; border: 0 }
 
-/* the tables and charts of the kit, in this look */
+/* the tables and charts of the kit, in this look (and in the text size of the Aa menu) */
 .pv-table, .pv-grid, .pv-chart { border-radius: 6px; box-shadow: none }
-.pv-table th, .pv-grid thead th { font-family: var(--display); font-size: 13.5px }
-.pv-table td.num, .pv-grid td.num, .pv-grid td { font-family: var(--mono); font-size: 13px }
-.tbar .ttl { font-family: var(--display); font-size: 14px }
+.pv-table table, .pv-grid table { font-size: calc(13.5px * var(--pv-text)) }
+.pv-table th, .pv-grid thead th { font-family: var(--display); font-size: calc(13.5px * var(--pv-text)) }
+.pv-table td.num, .pv-grid td.num, .pv-grid td { font-family: var(--mono); font-size: calc(13px * var(--pv-text)) }
+.tbar .ttl { font-family: var(--display); font-size: calc(14px * var(--pv-text)) }
+.tcap { font-size: calc(13px * var(--pv-text)) }
+.pv-howto { font-size: calc(14px * var(--pv-text)) }
+
+/* the views (runtime.js): one view at a time, with the sidebar of the views on the left, beside the views. The list
+   stays at the top of the window when the page scrolls. In a narrow frame, the list is a row of buttons above the
+   views. In print, all the views show. */
+body.pv-has-views .wrap { max-width: 1500px }
+.pv-views-box { position: relative }
+.pv-views-nav { position: absolute; width: 210px; z-index: 5 }
+.pv-views-list { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 2px; font-size: calc(13.5px * var(--pv-text));
+  max-height: calc(100vh - 24px); overflow-y: auto }
+.pv-views-list .grp { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+  margin: 14px 0 4px 10px }
+.pv-views-list .grp:first-child { margin-top: 0 }
+.pv-views-list button { all: unset; cursor: pointer; padding: 7px 10px; border-radius: 6px; color: var(--fg); line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.pv-views-list button:hover { background: var(--hover) }
+.pv-views-list button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.pv-views-list button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600 }
+.pv-in-view { margin-left: 238px }
+/* a div.view of the author holds several blocks: the same gap as the page column (the stat cards and the next panel) */
+.view.pv-in-view { display: grid; gap: 28px; align-content: start }
+.view.pv-in-view > * { min-width: 0 }
+/* the rubric: the last view, below a thin line. A <dl> of the terms of the plate, in two columns. */
+.pv-views-list .sep { height: 0; border-top: 1px solid var(--line2); margin: 12px 10px 8px }
+.pv-views-list button.rubric { color: var(--muted) }
+.rubric dl { display: grid; grid-template-columns: minmax(8em, max-content) minmax(0, 1fr); gap: 10px 24px; margin: 0 }
+.rubric dt { font-family: var(--mono); font-size: calc(13px * var(--pv-text)); font-weight: 600; color: var(--fg); overflow-wrap: anywhere }
+.rubric dd { margin: 0; color: var(--fg) }
+.rubric h3 { margin-top: 6px }
+.pv-rubric-missing { font-size: calc(13px * var(--pv-text)); color: var(--warn); background: var(--warn-soft); border-radius: 6px; padding: 8px 12px }
+@media (max-width: 560px) { .rubric dl { grid-template-columns: minmax(0, 1fr) } .rubric dd { margin-bottom: 6px } }
+@media screen { .pv-view-off { display: none !important } }
+@media (max-width: 899px) {
+  .pv-views-nav { position: static; width: auto }
+  .pv-views-list { position: static; flex-direction: row; flex-wrap: wrap; max-height: none }
+  .pv-views-list .grp { display: none }
+  .pv-views-list .sep { border-top: 0; border-left: 1px solid var(--line2); height: auto; margin: 4px 6px }
+  .pv-views-list button { border: 1px solid var(--line); background: var(--surface) }
+  .pv-in-view { margin-left: 0 }
+}
 
 /* messages of the plate */
 #pv-toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 80; display: grid; gap: 6px }
@@ -108,10 +154,11 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
 @media print {
   * { transition: none !important; animation: none !important; -webkit-print-color-adjust: exact; print-color-adjust: exact }
   .panel, .kpi, .pv-figure { break-inside: avoid }
-  #pv-toast { display: none }
+  #pv-toast, .pv-views-nav, .pv-views-pad { display: none !important }
+  .pv-in-view { margin-left: 0 }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
-@media (max-width: 560px) { .cells button { padding: 8px 6px; font-size: 12px } }
+@media (max-width: 560px) { .cells button { padding: 8px 6px; font-size: calc(12px * var(--pv-text)) } }
 
 /* a chart in a panel: no box of its own */
 .panel .pv-chart { border: 0; padding: 0; background: transparent; box-shadow: none }

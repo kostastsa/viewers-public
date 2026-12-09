@@ -88,9 +88,19 @@ body.altdown .page,body.altdown .page .textLayer span{cursor:crosshair}
 #selbar #hbtn{border-color:var(--hl-line);color:var(--fg)}
 #hmenu{position:fixed;z-index:31;display:none;gap:4px}
 #hmenu button.rm{border-color:var(--border);color:var(--fg)}
-/* a highlight: a passage with no comment, in a soft green (the comments are yellow) */
+/* a highlight: a passage with no comment, in a soft green by default (the comments are yellow) */
 .page .marks div.hl{background:var(--hl-mark)}
 .page .marks div.hl.box{background:var(--hl-mark);border-color:var(--hl-line)}
+/* the other colors of a highlight (the menu of a highlight); the next highlight takes the last color */
+:is(.hl,#hbtn,.sw)[data-c=blue]{--hl-mark:rgba(70,140,255,.3);--hl-line:rgba(50,110,230,.85)}
+:is(.hl,#hbtn,.sw)[data-c=purple]{--hl-mark:rgba(160,100,240,.3);--hl-line:rgba(130,70,210,.85)}
+:is(.hl,#hbtn,.sw)[data-c=pink]{--hl-mark:rgba(240,90,170,.3);--hl-line:rgba(215,60,145,.85)}
+:is(.hl,#hbtn,.sw)[data-c=orange]{--hl-mark:rgba(255,140,40,.32);--hl-line:rgba(230,115,20,.85)}
+#hcolors{display:flex;gap:3px;align-items:center;background:var(--panel);border:1px solid var(--border);border-radius:14px;
+  padding:3px 6px;box-shadow:0 3px 12px rgba(0,0,0,.4)}
+#hmenu #hcolors button.sw{width:16px;height:16px;padding:0;border-radius:50%;border:2px solid transparent;
+  background:var(--hl-line);box-shadow:none;cursor:pointer}
+#hmenu #hcolors button.sw.on{border-color:var(--fg)}
 /* the comment box of a new comment: on the page, under the selected words */
 #pop{position:absolute;z-index:20;width:min(340px,calc(100% - 16px));margin:0;padding:8px;background:var(--panel);
   border:1px solid var(--accent);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.45)}
@@ -231,7 +241,7 @@ body.chatopen aside{padding-bottom:calc(var(--kit-chat-h,min(62vh,540px)) + 40px
   </aside>
 </main>
 <div id="selbar"><button id="cbtn" type="button" title="Comment on the selected text (⌘/Ctrl+Shift+M)">💬 Comment</button><button id="hbtn" type="button" title="Highlight the selected text, with no comment (⌘/Ctrl+Shift+H)">🖍 Highlight</button></div>
-<div id="hmenu"><button id="hcomment" type="button" title="Make this highlight a comment">💬 Comment</button><button id="hremove" type="button" class="rm" title="Remove this highlight">Remove</button></div>
+<div id="hmenu"><span id="hcolors"></span><button id="hcomment" type="button" title="Make this highlight a comment">💬 Comment</button><button id="hremove" type="button" class="rm" title="Remove this highlight">Remove</button></div>
 <div id="chat">
   <button id="chatOpen" type="button" title="Chat with Claude about this PDF (⌘/Ctrl+S)">Chat</button>
   <section id="chatBox" hidden>

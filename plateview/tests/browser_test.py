@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+os.environ["VIEWKIT_LINK_PREFIX"] = "0"  # the printed links keep the port of the server (serverkit.link_port)
 
 HERE = Path(__file__).resolve().parent
 PLATEVIEW = str(HERE.parent / "plateview.py")
@@ -102,6 +103,40 @@ try:
         fr.locator(".pv-seg button", has_text="Without SGD").click()
         pg.wait_for_timeout(300)
         check("a control changes what the chart shows", fr.locator(".pv-chart path.ln").count() == 2)
+
+        # --- the Aa menu: the fonts and the sizes of the titles and of the text (note #46)
+        css = lambda sel, prop: frame.evaluate(f"() => getComputedStyle(document.querySelector('{sel}')).{prop}")
+        h2px = float(css("h2", "fontSize").rstrip("px"))
+        pg.locator("#fontBtn").click()
+        segs = pg.locator("#fontMenu .seg")
+        check("Aa opens the menu of the fonts (titles, title size, text, text size)", pg.locator("#fontMenu").is_visible()
+              and pg.locator("#fontMenu .lab").all_inner_texts() == ["Titles", "Title size", "Text", "Text size"])
+        segs.nth(0).locator("button", has_text="Serif").click()
+        segs.nth(1).locator("button", has_text="A+").click()
+        segs.nth(3).locator("button", has_text="A+").click()
+        segs.nth(3).locator("button", has_text="A+").click()
+        pg.wait_for_timeout(300)
+        check("Serif changes the font of the titles, not of the text", "Iowan" in css("h1", "fontFamily")
+              and "IBM Plex Sans" in css("body", "fontFamily"), css("h1", "fontFamily"))
+        check("the title size A+ makes the titles 10 % larger", abs(float(css("h2", "fontSize").rstrip("px")) - h2px * 1.1) < 0.2,
+              css("h2", "fontSize"))
+        check("the text size A+ A+ makes the text 17 px, and the tables larger too", css("body", "fontSize") == "17px"
+              and float(css(".pv-table table", "fontSize").rstrip("px")) > 15, css(".pv-table table", "fontSize"))
+        check("the menu shows the sizes now", "110 %" in segs.nth(1).inner_text() and "17 px" in segs.nth(3).inner_text())
+        pg.keyboard.press("Escape")
+        check("Esc closes the menu", pg.locator("#fontMenu").is_hidden())
+        pg.reload()
+        fr.locator(".pv-table tbody tr").first.wait_for(timeout=20000)
+        frame = pg.frames[1]
+        check("the fonts stay after a reload (the same for all plates)", "Iowan" in css("h1", "fontFamily")
+              and css("body", "fontSize") == "17px")
+        pg.locator("#fontBtn").click()
+        pg.locator("#fontMenu .note button", has_text="Default").click()
+        pg.wait_for_timeout(300)
+        check("Default gives the fonts and the sizes of plate.css", "Condensed" in css("h1", "fontFamily")
+              and css("body", "fontSize") == "15px" and "15 px" in segs.nth(3).inner_text())
+        pg.locator("#title").click()
+        check("a click out of the menu closes it", pg.locator("#fontMenu").is_hidden())
 
         # --- the sandbox: no network, no server
         res = frame.evaluate("""async () => { try { await fetch('/api/plates'); return 'fetched'; } catch (e) { return 'blocked'; } }""")
@@ -225,6 +260,13 @@ try:
         check("a cell comment names the data file, the row and the column", len(cs) == 2 and cs[1]["anchor"]
               and cs[1]["anchor"].get("table") == "runs.csv" and cs[1]["anchor"].get("col"), cs[-1:])
         check("the plate marks the cell with a comment", fr.locator(".pv-table td.cmt").count() == 1)
+        cell2 = fr.locator(".pv-table tbody td").nth(2)
+        cell2.click()
+        pg.locator("#cbtn", has_text="cell").wait_for(state="visible", timeout=5000)
+        cell2.click()
+        pg.locator("#cbtn").wait_for(state="hidden", timeout=5000)
+        check("a second click on a cell clears the selection and the comment button (pageview#42)",
+              fr.locator(".pv-table td.sel").count() == 0)
 
         # --- comments: about the whole plate, in the sidebar
         pg.locator("#sideBtn").click()
@@ -323,6 +365,143 @@ try:
         pg.wait_for_url(BASE + "/", timeout=8000)
         check("Delete removes the plate", pid not in plates())
 
+        # --- the layout: a wide table in a panel of a row, a control that changes the table, the labels of a bar
+        # chart, and the views in the sidebar
+        lay = tmp / "layout"
+        lay.mkdir()
+        (lay / "small.csv").write_text("a,b\n1,2\n3,4\n")
+        cols = [f"column_{i}" for i in range(14)]
+        (lay / "big.csv").write_text(",".join(cols) + "\n" + "\n".join(",".join(f"value-{r}-{c}-long" for c in range(14)) for r in range(5)) + "\n")
+        (lay / "bars.csv").write_text("name,v\n" + "\n".join(f"dataset_number_{i},{i + 1}" for i in range(30)) + "\n")
+        (lay / "layout.html").write_text("""<title>Layout</title>
+<div class="wrap"><header><h1>Layout</h1></header>
+<div class="row2">
+  <section class="panel"><h2>Toggled table <span class="tag">small.csv</span></h2><div id="seg"></div><div id="t"></div></section>
+  <section class="panel"><h2>Next panel</h2><p id="next">The panel next to the table.</p></section>
+</div>
+<section class="panel"><h2>Bars</h2><div id="c"></div></section>
+<section class="panel"><h2>Last section</h2><p style="height: 1600px">Space.</p></section>
+</div>
+<script>
+const show = f => pv.table('#t', f, {height: 300});
+pv.seg('#seg', {options: [['small.csv', 'small'], ['big.csv', 'big']], value: 'small.csv', onChange: show});
+show('small.csv');
+pv.chart('#c', 'bars.csv', {type: 'bar', x: 'name', y: 'v', height: 260});
+</script>""")
+        lid, lurl = new(str(lay / "layout.html"), "--allow", str(lay))
+        pg.set_viewport_size({"width": 1500, "height": 900})
+        pg.goto(lurl)
+        lfr = pg.frame_locator("#frame")
+        lfr.locator(".pv-table tbody tr").first.wait_for(timeout=20000)
+        lfr.locator(".pv-chart text.tk").first.wait_for(state="attached", timeout=20000)  # in a hidden view
+        lframe = next(f for f in pg.frames if f != pg.main_frame)
+        lfr.locator(".pv-seg button", has_text="big").click()
+        lfr.locator(".pv-table th", has_text="column_13").wait_for(timeout=8000)
+        inside = lframe.evaluate("""() => { const p = document.querySelector('#t').closest('.panel').getBoundingClientRect(),
+            t = document.querySelector('#t .pv-table').getBoundingClientRect(), n = document.querySelector('#next').closest('.panel').getBoundingClientRect();
+            return t.right <= p.right + 1 && p.right <= n.left; }""")
+        check("a wide table stays in its panel and scrolls, and does not go over the next panel", inside)
+        (lay / "small.csv").write_text("a,b\n5,6\n")  # the old file of the box changes: it must not draw again
+        pg.wait_for_timeout(2500)
+        check("after a click on a control, the old file of the table does not draw over the new table",
+              lfr.locator(".pv-table th", has_text="column_13").count() == 1 and lfr.locator(".pv-table tbody tr").count() == 5)
+        tabs = lframe.evaluate("() => [...document.querySelectorAll('.pv-views-list button')].map(b => b.textContent)")
+        check("a plate with 3 sections gets a sidebar of views; a row of panels is one view; the name has no data file",
+              tabs == ["Toggled table · Next panel", "Bars", "Last section"], tabs)
+        check("only the first view shows; the header stays", lfr.locator("#next").is_visible() and not lfr.locator("#c").is_visible()
+              and lfr.locator("header h1").is_visible())
+        check("the sidebar takes no words for a comment", lframe.evaluate("() => !!document.querySelector('.pv-views-nav').closest('.pv-ui')"))
+        side = lframe.evaluate("""() => { const n = document.querySelector('.pv-views-nav').getBoundingClientRect(),
+            v = document.querySelector('#next').closest('.row2').getBoundingClientRect(); return n.right <= v.left && Math.abs(n.top - v.top) < 2; }""")
+        check("the sidebar is on the left of the views, at the top of the first view", side)
+        lfr.locator(".pv-views-list button", has_text="Bars").click()
+        pg.wait_for_timeout(800)
+        check("a click in the sidebar shows its view and hides the others",
+              lfr.locator("#c").is_visible() and not lfr.locator("#next").is_visible()
+              and lfr.locator(".pv-views-list button[aria-selected=true]").inner_text() == "Bars")
+        check("a chart of a view that was hidden draws at its full width",
+              lframe.evaluate("() => document.querySelector('#c svg').viewBox.baseVal.width") > 700)
+        # a horizontal label must end before the next one starts; a turned label needs 12 px (one line) to the next
+        crossed = lframe.evaluate("""() => { const ts = [...document.querySelectorAll('.pv-chart text.tk:not(.lab)')]
+            .filter(t => /dataset/.test(t.textContent)), n = ts.length; let bad = 0;
+            for (let i = 1; i < n; i++) {
+              const a = ts[i - 1].getBoundingClientRect(), b = ts[i].getBoundingClientRect();
+              if (ts[i].getAttribute('transform')) { if ((a.right - a.left) && b.right - a.right < 12) bad++; }
+              else if (b.left < a.right + 1) bad++;
+            }
+            return [n, bad]; }""")
+        check("the labels of many bars turn and do not go over each other", crossed[0] > 0 and crossed[1] == 0, crossed)
+        lfr.locator(".pv-views-list button[aria-selected=true]").press("ArrowDown")
+        pg.wait_for_timeout(300)
+        check("↓ in the sidebar opens the next view", lfr.locator(".pv-views-list button[aria-selected=true]").inner_text() == "Last section")
+        lfr.locator(".pv-views-list button", has_text="Bars").click()
+        (lay / "layout.html").write_text((lay / "layout.html").read_text().replace("<h1>Layout</h1>", "<h1>Layout 2</h1>"))
+        cli("update", lid, str(lay / "layout.html"))
+        lfr.locator("h1", has_text="Layout 2").wait_for(timeout=10000)
+        pg.wait_for_timeout(800)
+        check("the open view stays open when the plate loads again",
+              lfr.locator(".pv-views-list button[aria-selected=true]").inner_text() == "Bars")
+        lframe.evaluate("() => document.dispatchEvent(new CustomEvent('pv:reveal', {detail: document.querySelector('#next').firstChild}))")
+        pg.wait_for_timeout(300)
+        check("a comment in a hidden view opens its view (pv:reveal)", lfr.locator("#next").is_visible())
+        lfr.locator(".pv-views-list button", has_text="Bars").click()
+        pg.emulate_media(media="print")
+        check("in print, all the views show and the sidebar does not",
+              lfr.locator("#next").is_visible() and lfr.locator("#c").is_visible() and not lfr.locator(".pv-views-nav").is_visible())
+        pg.emulate_media(media="screen")
+        for name, body in (("off", '<body data-tabs="off"><h2>A</h2><p>a</p><h2>B</h2><p>b</p><h2>C</h2><p>c</p></body>'),
+                           ("two", '<h2>A</h2><p>a</p><h2>B</h2><p>b</p>'),
+                           ("own", '<nav class="side"></nav><div class="view" data-view="a"><h2>A</h2></div>'
+                                   '<div class="view" data-view="b" hidden><h2>B</h2></div><div class="view" data-view="c" hidden><h2>C</h2></div>')):
+            (lay / f"{name}.html").write_text(body)
+            _, ourl = new(str(lay / f"{name}.html"), "--allow", str(lay))
+            pg.goto(ourl)
+            pg.wait_for_timeout(1500)
+            oframe = next(f for f in pg.frames if f != pg.main_frame)
+            what = {"off": "<body data-tabs=off>", "two": "a plate with 2 sections", "own": "a plate with its own sidebar script (PLATE_HOWTO.md)"}[name]
+            check(f"no views for {what}",
+                  oframe.evaluate("() => !document.querySelector('.pv-views-nav') && !document.querySelector('.pv-view-off')"))
+        (lay / "views.html").write_text("""<title>Views</title><div class="wrap"><header><h1>Views</h1></header>
+<div class="view" data-view="one" data-title="First" data-group="Group A"><div class="kpis" id="k1"><div class="kpi">ABC 1</div></div><section class="panel"><h2>One</h2><p id="p1">one XYZW</p></section></div>
+<div class="view" data-view="two" data-title="Second" data-group="Group A"><section class="panel"><h2>Two</h2><div id="c2"></div></section></div>
+<div class="view" data-view="three" data-title="Third" data-group="Group B"><section class="panel"><h2>Three</h2><p>three</p><a id="go" href="#one">back</a></section></div>
+<div class="view rubric" data-view="rubric"><section class="panel"><h2>Rubric</h2><dl><dt>ABC</dt><dd>A term.</dd></dl></section></div>
+<footer id="ft">Data: bars.csv</footer>
+</div><script>pv.view('two', () => pv.chart('#c2', 'bars.csv', {type: 'bar', x: 'name', y: 'v'})); pv.view('two', () => { document.querySelector('#c2').dataset.second = '1'; });</script>""")
+        _, vurl = new(str(lay / "views.html"), "--allow", str(lay))
+        pg.set_viewport_size({"width": 1400, "height": 900})
+        pg.goto(vurl)
+        vfr = pg.frame_locator("#frame")
+        vfr.locator(".pv-views-list button").first.wait_for(timeout=10000)
+        pg.wait_for_timeout(800)
+        vframe = next(f for f in pg.frames if f != pg.main_frame)
+        items = vframe.evaluate("() => [...document.querySelectorAll('.pv-views-list > *')].map(e => (e.classList.contains('grp') ? '# ' : '') + e.textContent)")
+        check("div.view gets the sidebar with its titles under the group headings, and the rubric last below a line",
+              items == ["# Group A", "First", "Second", "# Group B", "Third", "", "Rubric"], items)
+        check("the blocks of a view have the gap of the page column (the stat cards and the next panel)",
+              vframe.evaluate("() => Math.round(document.querySelector('#p1').closest('.panel').getBoundingClientRect().top - document.querySelector('#k1').getBoundingClientRect().bottom)") == 28)
+        below = vframe.evaluate("""() => { const l = document.querySelector('.pv-views-list').getBoundingClientRect(),
+            f = document.querySelector('#ft').getBoundingClientRect(); return f.top >= l.bottom; }""")
+        check("a short view: the footer starts below the sidebar list, which does not cover it", below)
+        check("pv.view draws a view only when it first opens", vframe.evaluate("() => !document.querySelector('#c2 .pv-chart')"))
+        vfr.locator(".pv-views-list button", has_text="Second").click()
+        vfr.locator("#c2 .pv-chart svg").wait_for(timeout=8000)
+        check("two pv.view calls for one view both draw", vframe.evaluate("() => document.querySelector('#c2').dataset.second === '1'"))
+        check("… and draws it at its full width", vframe.evaluate("() => document.querySelector('#c2 svg').viewBox.baseVal.width") > 600)
+        vfr.locator(".pv-views-list button", has_text="Third").click()
+        vfr.locator("#go").click()
+        pg.wait_for_timeout(300)
+        check("a link <a href=#ID> opens view ID", vfr.locator("#p1").is_visible())
+        vfr.locator(".pv-views-list button.rubric").click()
+        vfr.locator(".pv-rubric-missing").wait_for(timeout=5000)
+        check("the rubric lists the abbreviations of the plate that it does not define",
+              vfr.locator(".pv-rubric-missing").inner_text() == "Not defined in this rubric: XYZW.", vfr.locator(".pv-rubric-missing").inner_text())
+        pg.set_viewport_size({"width": 800, "height": 900})
+        pg.wait_for_timeout(500)
+        check("in a narrow frame the views are a row of buttons above the view",
+              vframe.evaluate("() => getComputedStyle(document.querySelector('.pv-views-nav')).position === 'static'"))
+        pg.set_viewport_size({"width": 1300, "height": 950})
+
         # --- a deck: a plate of slides from a deck folder, which follows the folder
         shutil.copytree(HERE.parent / "examples" / "deck", tmp / "deck")
         shutil.copytree(HERE.parent / "examples" / "demo", tmp / "demo")
@@ -343,6 +522,7 @@ try:
             return n() == f"{k} / 5"
         check("the deck shows slide 1 of 5, one slide at a time", n() == "1 / 5" and dfr.locator(".pv-slot").count() == 5
               and dfr.locator(".pv-slot:visible").count() == 1)
+        check("a deck has no Aa menu (it keeps the look of its stylesheet)", pg.locator("#fontBtn").is_hidden())
         box = dfr.locator(".pv-slot.on").bounding_box()
         check("the slide is scaled to the window, at 16:9", box and box["width"] < 1300 and abs(box["width"] / box["height"] - 16 / 9) < 0.02, box)
         dfr.locator("body").press("ArrowRight")

@@ -144,6 +144,21 @@ body.kitResizing iframe{pointer-events:none}
   -webkit-mask-position:center;mask-position:center}
 .kitWm[hidden]{display:none}
 #kitWmVote{position:fixed;left:-99px;top:0;z-index:30;font:12px var(--ui,system-ui);color:var(--fg);background:var(--panel,Canvas);
-  border:1px solid var(--border,currentColor);padding:2px 7px;pointer-events:none;opacity:0;transition:opacity .15s}
+  border:1px solid var(--border,currentColor);padding:2px 7px;pointer-events:none;opacity:0;transition:opacity .15s;
+  max-width:340px;line-height:1.35}
+#kitWmVote .kitWmName{font-weight:600}
+#kitWmVote .kitWmDesc{opacity:.85}
+#kitWmVote .kitWmScore{font-size:11px;opacity:.6;margin-top:2px}
 body.kit-wm-hover{cursor:pointer}
 body.kit-wm-hover #kitWmVote,#kitWmVote.flash{opacity:1}
+
+/* The tab view (kit.tabView): the blocks of the other tabs are hidden on the screen, and print shows all of them. */
+@media screen{.kit-tabaway{display:none!important}}
+.kitTabPager{display:flex;justify-content:space-between;gap:12px;margin:28px 0 8px;padding-top:12px;
+  border-top:1px solid var(--border,GrayText);font:12.5px var(--ui,system-ui)}
+.kitTabPager[hidden]{display:none}
+.kitTabPager button{font:inherit;color:var(--accent,LinkText);background:none;border:1px solid var(--border,GrayText);
+  border-radius:5px;padding:5px 10px;cursor:pointer;max-width:48%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kitTabPager button:hover{border-color:var(--accent,LinkText)}
+.kitTabPager .next{margin-left:auto}
+@media print{.kitTabPager{display:none}}

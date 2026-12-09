@@ -22,6 +22,7 @@ author: K. T.
 tags: [🧪 6 × 5 seeds, ⏱ 50 epochs]
 view: page         # this file is a pageview page (Finder and mdview use it)
 toc: false         # no contents list
+tabs: true         # start in the tab view: one section (##) at a time
 width: wide        # a wider text column
 ---
 ```

@@ -7,6 +7,19 @@ const $ = id => document.getElementById(id);
 const FILE = new URLSearchParams(location.search).get('f') || '';
 const CONTEXT = 40;  // characters before and after a quote, in an anchor
 
+// The dark theme takes the vivid palette of the file (kit.palette, the same color as in mdview). The light theme stays.
+(() => {
+  const p = kit.palette(FILE);
+  const vars = `--bg:${p.bg};--surface:${p.panel};--sunken:${p.code};--fg:${p.fg};--muted:${p.muted};` +
+    `--line:color-mix(in srgb,${p.border} 60%,${p.bg});--line2:${p.border};--accent:${p.accent};` +
+    `--accent-soft:color-mix(in srgb,${p.accent} 16%,${p.bg});--hover:color-mix(in srgb,${p.accent} 10%,${p.bg});`;
+  const st = document.createElement('style');
+  st.id = 'filePalette';
+  st.textContent = `@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){${vars}}}\n` +
+    `:root[data-theme="dark"]{${vars}}`;
+  document.head.append(st);
+})();
+
 const S = {
   doc: null,        // the payload of /api/doc
   html: null,       // the HTML that is shown now, so a change of the comments alone does not draw the page again
@@ -103,6 +116,8 @@ const CTX = {
   theme,
   cellThreads: a => (S.doc ? S.doc.threads : []).filter(t => t.anchor && t.anchor.col != null && sameCell(t.anchor, a)).map(t => t.id),
   cellClick: (a, td, text) => cellSelected(a, td, text),
+  cellClear: () => { if (S.sel && S.sel.col != null) { S.sel = null; $('cbtn').style.display = 'none'; } },
+  keepCell: '#cbtn, #pop',
 };
 const sameCell = (x, y) => x.table === y.table && String(x.row) === String(y.row) && String(x.col) === String(y.col);
 
@@ -179,17 +194,56 @@ function addSourceButtons(box) {
 // ------------------------------------------------------------ the contents
 function buildToc(meta) {
   const nav = $('toc'), hs = [...$('doc').querySelectorAll('h2[id], h3[id]')].filter(h => !h.closest('.pv-gen, .pv-tabs, details'));
+  $('doc').append(pager);
+  tabs.split();
   nav.replaceChildren();
   for (const h of hs) {
     const c = h.cloneNode(true);
     c.querySelectorAll('.pv-ui').forEach(x => x.remove());
     const a = el('a', h.tagName === 'H3' ? 'h3' : '', c.textContent.trim());
     a.href = '#' + h.id;
-    a.addEventListener('click', ev => { ev.preventDefault(); h.scrollIntoView({block: 'start'}); });
+    a.dataset.id = h.id;
+    a.addEventListener('click', ev => {
+      ev.preventDefault();
+      if (a.classList.contains('title')) return;
+      tabs.reveal(h);
+      if (tabs.on && tabs.tabs.some(t => t.head === h)) $('main').scrollTop = 0;  // a tab starts at the top
+      else h.scrollIntoView({block: 'start'});
+    });
     nav.append(a);
   }
   const off = meta.toc === 'false' || hs.length < 2;
   document.body.classList.toggle('notoc', off);
+  markTabs();
+}
+
+// ------------------------------------------------------------ the tab view (kit.tabView)
+// One section (##) at a time, and one ### part at a time in a very long section. The contents list is the list of the tabs: the entries of the shown tab get a background.
+// The text before the first ## goes into the first tab.
+// Tabs (in the contents) or ⌘/Ctrl+Shift+E turns the view on and off, and pageview keeps the choice for each file. The
+// front matter `tabs: true` starts a page in the tab view. The title, the footnotes and the Previous and Next buttons
+// are on every tab.
+const pager = el('div', 'kitTabPager pv-ui');
+pager.id = 'tabPager';
+const tabs = kit.tabView({
+  doc: $('doc'), pager, button: $('tabsBtn'), key: 'pageview.tabs:' + FILE,
+  default: () => /^(true|yes|on)$/i.test(String((S.doc && S.doc.meta || {}).tabs || '')),
+  level: e => /^H[23]$/.test(e.tagName) && e.id ? +e.tagName[1] : 0,
+  keep: e => e === pager || e.matches('.pv-head, section.footnotes') || (e.tagName === 'H1' && !e.previousElementSibling),
+  scroll: () => { $('main').scrollTop = 0; },
+  onChange: () => {
+    markTabs();
+    const t = tabs.on && tabs.tabs[tabs.current];
+    if (t) t.blocks.forEach(b => PV.refresh(b));  // a grid measures its header rows on the screen
+  },
+});
+function markTabs() {
+  const t = tabs.live() ? tabs.tabs[tabs.current] : null, nav = $('toc');
+  for (const a of nav.querySelectorAll('a')) {
+    a.classList.toggle('tabon', !!t && t.blocks.some(b => b.id === a.dataset.id));
+    // a lone ## title is on every tab and has no tab of its own: its entry is a label, not a link
+    a.classList.toggle('title', !!t && tabs.lone?.id === a.dataset.id);
+  }
   curSection();
 }
 function curSection() {
@@ -197,7 +251,10 @@ function curSection() {
   if (!links.length) return null;
   let cur = null;
   const top = $('main').getBoundingClientRect().top + 90;
-  for (const a of links) { const h = document.getElementById(a.getAttribute('href').slice(1)); if (h && h.getBoundingClientRect().top < top) cur = a; }
+  for (const a of links) {
+    const h = a.dataset.id && document.getElementById(a.dataset.id);
+    if (h && !h.classList.contains('kit-tabaway') && !a.classList.contains('title') && h.getBoundingClientRect().top < top) cur = a;
+  }
   links.forEach(a => a.classList.toggle('cur', a === cur));
   return cur ? cur.textContent : null;
 }
@@ -341,6 +398,7 @@ async function showAnchor(t) {
   if (t.anchor.col != null) target = findCell(t.anchor);
   else { const r = S.ranges.get(t.id); if (r) target = r; }
   if (!target) return;
+  tabs.reveal(target.startContainer || target);  // the words can be in another tab
   const box = $('main'), b = box.getBoundingClientRect(), r = target.getBoundingClientRect();
   if (r.top < b.top + 60 || r.bottom > b.bottom - 40) box.scrollTop += r.top - b.top - b.height / 3;
   if (t.anchor.col != null) { target.classList.remove('flash'); void target.offsetWidth; target.classList.add('flash'); }
@@ -570,7 +628,7 @@ $('cbtn').addEventListener('mousedown', ev => ev.preventDefault());  // keep the
 $('cbtn').addEventListener('click', commentOnSelection);
 document.addEventListener('mousedown', ev => {
   if (ev.target.closest('#cbtn, #pop, td')) return;
-  if (S.sel && S.sel.col != null) { S.sel = null; $('cbtn').style.display = 'none'; }
+  CTX.cellClear();  // also after a new render of the page, when no cell has the mark of the kit
   // a click outside an empty comment box closes it. A box with text stays, so no text is lost.
   if (S.comp && S.comp.type === 'new' && !S.comp.text.trim()) cancel();
 });

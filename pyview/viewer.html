@@ -8,11 +8,11 @@
 <link rel="stylesheet" href="/kit/kit.css">
 <style>
 :root{--kit-shadow-btn:0 4px 18px #0005;--kit-shadow-box:0 8px 32px #0007;color-scheme:dark;--bg:#111214;--fg:#d6d9de;--muted:#80858d;--panel:#16181b;--border:#2a2d32;--accent:#8a9bd6;
-  --hl:#363c53;--hl2:#59648e;--ok:#1f3a2e;--ok2:#2f5a46;--code:#131518;--warn:#e09c9c;--errbg:#2a1a1a;--run:#e0c070;
+  --hl:#363c53;--hl2:#59648e;--ok:#1f3a2e;--ok2:#2f5a46;--code:#222325;--warn:#e09c9c;--errbg:#2a1a1a;--run:#e0c070;
   --kw:#c792ea;--str:#a5d6a7;--num:#f0b27a;--com:#6b7280;--bi:#82aaff;--def:#e6d28a;
   --ui:ui-monospace,"SF Mono",Menlo,monospace;--text:Charter,"Iowan Old Style",Georgia,serif}
 @media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#fafaf7;--fg:#222;--muted:#777;--panel:#f1f0ea;--border:#dcdad0;
-  --accent:#3b55b0;--hl:#dfe5fb;--hl2:#b9c6f2;--ok:#dff0e6;--ok2:#b6dcc6;--code:#f3f2ec;--warn:#b03a3a;--errbg:#fbeaea;--run:#a87a00;
+  --accent:#3b55b0;--hl:#dfe5fb;--hl2:#b9c6f2;--ok:#dff0e6;--ok2:#b6dcc6;--code:#ebebeb;--warn:#b03a3a;--errbg:#fbeaea;--run:#a87a00;
   --kw:#8e3cc0;--str:#2e7d32;--num:#b35c00;--com:#8a8a8a;--bi:#1f56c4;--def:#8a6d00}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--ui)}
@@ -54,6 +54,8 @@ body.noside aside#threads{display:none}
 body.noside main{grid-template-columns:220px minmax(0,1fr)}
 body.noside.chatopen main{grid-template-columns:220px minmax(0,1fr) 320px}  /* keep the column free for the chat */
 #sideBtn[aria-pressed=true]{background:var(--panel)}
+#codeBtn[aria-pressed=true]{background:var(--panel)}
+body.nocode .cell.codec>.src{display:none}  /* Hide code: a view of all the code cells, the file does not change */
 #toc a{display:flex;gap:6px;align-items:baseline;color:var(--muted);text-decoration:none;padding:3px 6px;border-left:2px solid transparent;border-radius:0 4px 4px 0}
 #toc a:hover{color:var(--fg);background:rgba(128,128,128,.08)}
 #toc a.active{color:var(--fg);border-left-color:var(--accent);background:rgba(128,128,128,.08)}
@@ -230,6 +232,7 @@ body.chatopen aside#threads{max-height:calc(100vh - 80px - var(--kit-chat-h,min(
   <button class="hb" id="interrupt" title="Interrupt the running cell">Interrupt</button>
   <button class="hb" id="restart" title="Stop the runner and clear all variables">Restart</button>
   <button class="hb" id="undo" title="Undo the last change to the file">Undo</button>
+  <button class="hb" id="codeBtn" type="button">Hide code</button>
   <button class="hb" id="sideBtn" type="button">Comments</button>
   <button class="hb" id="gcomment" title="A comment on the whole file">+ comment</button>
   <button class="hb" id="claude" title="Oracle: Claude answers the comments and changes the code (/answer-cells)">Oracle</button>

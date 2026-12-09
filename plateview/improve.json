@@ -4,7 +4,8 @@
   "claude_env": "PLATEVIEW_CLAUDE",
   "tests": [
     "python3 tests/test_ops.py",
-    "uv run --with playwright python tests/browser_test.py"
+    "uv run --with playwright python tests/browser_test.py",
+    "uv run --with playwright python tests/glossary_browser_test.py"
   ],
   "companions": [
     "{name}.plate.json",

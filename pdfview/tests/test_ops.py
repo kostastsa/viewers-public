@@ -129,6 +129,20 @@ try:
     pv.apply_op(d, {"op": "unhighlight", "highlight": 2})
     check("unhighlight removes it", d["highlights"] == [])
     check("an unknown highlight gives an error", "no such highlight" in (raises(lambda: pv.apply_op(d, {"op": "unhighlight", "highlight": 9})) or ""))
+    # the color of a highlight: green is the default and is not written
+    h3 = pv.apply_op(d, {"op": "highlight", "anchor": {"page": 1, "quote": "the bound"}, "color": "blue"})
+    h4 = pv.apply_op(d, {"op": "highlight", "anchor": {"page": 1, "quote": "tight"}, "color": "green"})
+    check("a highlight keeps its color, and green is not written",
+          d["highlights"][0].get("color") == "blue" and "color" not in d["highlights"][1], d["highlights"])
+    pv.apply_op(d, {"op": "recolor", "highlight": h4, "color": "pink"})
+    pv.apply_op(d, {"op": "recolor", "highlight": h3, "color": "green"})
+    check("recolor changes the color of a highlight",
+          d["highlights"][1].get("color") == "pink" and "color" not in d["highlights"][0], d["highlights"])
+    check("an unknown color gives an error", "no highlight color" in (raises(lambda: pv.apply_op(
+        d, {"op": "recolor", "highlight": h4, "color": "url(x)"})) or "")
+          and "no highlight color" in (raises(lambda: pv.apply_op(
+              d, {"op": "highlight", "anchor": {"page": 1, "quote": "x"}, "color": "red"})) or ""))
+    d["highlights"] = []
     pv.change(pdf, {"op": "highlight", "anchor": {"page": 1, "quote": "the bound"}})
     check("a file with only highlights stays", pv.sidecar(pdf).exists() and pv.read_comments(pdf)[0]["highlights"][0]["id"] == 1)
     r = cli("list", str(pdf))

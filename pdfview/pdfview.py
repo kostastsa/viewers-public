@@ -220,10 +220,22 @@ def find_thread(data, tid):
     raise OpError(f"There is no comment #{tid}.")
 
 
+# The colors of a highlight. Green is the default and is not written. No yellow: the comments are yellow.
+HL_COLORS = ("green", "blue", "purple", "pink", "orange")
+
+
+def clean_color(c):
+    c = c or "green"
+    if c not in HL_COLORS:
+        raise OpError(f"There is no highlight color {str(c)[:20]!r}.")
+    return c
+
+
 def apply_op(data, op, author="you"):
     """Change the comments. op: {"op": "add" | "reply" | "edit" | "delete" | "resolve" | "resolve-all" |
-    "highlight" | "unhighlight", ...}. A highlight is a marked passage with no comment, in data["highlights"].
-    "add" with "from_highlight": ID makes that highlight a comment (the highlight goes)."""
+    "highlight" | "unhighlight" | "recolor", ...}. A highlight is a marked passage with no comment, in
+    data["highlights"], with an optional "color" (HL_COLORS). "add" with "from_highlight": ID makes that highlight a
+    comment (the highlight goes)."""
     kind, now = op.get("op"), int(time.time())
     ts, hs = data["threads"], data.setdefault("highlights", [])
     if kind == "highlight":
@@ -231,13 +243,21 @@ def apply_op(data, op, author="you"):
         anchor = clean_anchor(op.get("anchor"))
         if anchor is None:
             raise OpError("Select some text first.")
-        hs.append({"id": hid, "anchor": anchor, "ts": now})
+        h = {"id": hid, "anchor": anchor, "ts": now}
+        if clean_color(op.get("color")) != "green":
+            h["color"] = op["color"]
+        hs.append(h)
         return hid
-    if kind == "unhighlight":
+    if kind in ("unhighlight", "recolor"):
         h = next((h for h in hs if h.get("id") == op.get("highlight")), None)
         if h is None:
             raise OpError("There is no such highlight.")
-        hs.remove(h)
+        if kind == "unhighlight":
+            hs.remove(h)
+        elif clean_color(op.get("color")) == "green":
+            h.pop("color", None)
+        else:
+            h["color"] = op["color"]
         return None
     if kind == "add":
         tid = max([t.get("id", 0) for t in ts] + [0]) + 1
@@ -597,7 +617,7 @@ class Handler(BaseHTTPRequestHandler):
         return host.lower() in serverkit.local_hosts("pdfview")
 
     def cookie_name(self):
-        return f"pdfview{self.server.server_address[1]}"  # cookies ignore ports, so name it per port
+        return serverkit.cookie_name("pdfview", self.headers.get("Host"), self.server.server_address[1])
 
     def authorized(self):
         """The request carries the access key, as the cookie set when the link was opened."""
@@ -615,6 +635,8 @@ class Handler(BaseHTTPRequestHandler):
                               f"<p style='font:15px system-ui,sans-serif;margin:32px'>{msg}</p>", csp=CSP_INDEX)
 
     def send(self, code, body, ctype="text/html; charset=utf-8", extra=None, csp=CSP_NONE):
+        if ctype.startswith("text/html"):  # a tab icon address for each document (serverkit.icon_html)
+            body = serverkit.icon_html(body, self.path)
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -922,7 +944,7 @@ def open_target(target, port, open_browser):
         sys.exit("pdfview: the server's access key is missing. Restart it: pdfview --restart")
     grant(port, token, p)
     # pdfview.localhost: its own host name, so Safari shows the pdfview tab icon (see serverkit.app_host)
-    url = f"http://{serverkit.app_host('pdfview')}:{port}/" + (f"view?f={quote(rel)}" if p.is_file() else f"?d={quote(rel)}")
+    url = f"http://{serverkit.app_host('pdfview')}:{serverkit.link_port(port, open_browser)}/" + (f"view?f={quote(rel)}" if p.is_file() else f"?d={quote(rel)}")
     url += "&t=" + token
     print(url)
     if open_browser:
@@ -979,7 +1001,8 @@ def cmd_list(p, as_json):
             a = h["anchor"]
             q = (a.get("quote") or "").replace("\n", " ")
             box = f'box {",".join(f"{x:g}" for x in a["box"])}  ' if a.get("box") else ""
-            print(f'  h{h["id"]}  page {a["page"]}  {box}"{q[:70] + "…" if len(q) > 70 else q}"')
+            color = f'  [{h["color"]}]' if h.get("color") else ""
+            print(f'  h{h["id"]}  page {a["page"]}  {box}"{q[:70] + "…" if len(q) > 70 else q}"{color}')
 
 
 def cmd_change(p, op, author):
@@ -1133,7 +1156,7 @@ def main():
                f"the background on port {PORT} and can open any file under {ROOT}. Its log is {LOG}.")
     ap.add_argument("target", nargs="*", help="the PDF files or folders to open, each in its own browser tab "
                                               "(default: current folder)")
-    ap.add_argument("--no-open", action="store_true", help="print the URL without opening a browser")
+    ap.add_argument("--no-open", action="store_true", help="print the URL without opening a browser (on a server with an SSH tunnel, with the port of the tunnel: see link_port in viewkit/serverkit.py)")
     ap.add_argument("--status", action="store_true", help="show whether the server is running")
     ap.add_argument("--stop", action="store_true", help="stop the server")
     ap.add_argument("--restart", action="store_true", help="restart the server")

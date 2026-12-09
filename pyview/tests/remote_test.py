@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+os.environ["VIEWKIT_LINK_PREFIX"] = "0"  # the printed links keep the port of the server (serverkit.link_port)
 
 HERE = Path(__file__).resolve().parent
 PYVIEW = str(HERE.parent / "pyview.py")

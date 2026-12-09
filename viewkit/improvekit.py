@@ -18,6 +18,8 @@ import argparse
 import datetime
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -365,7 +367,8 @@ def sandbox_port(n):
 
 
 def sandbox_env(m, n, extra=None):
-    return {**os.environ, m["port_env"]: str(sandbox_port(n)), **(extra or {})}
+    # VIEWKIT_LINK_PREFIX=0: the links of the sandbox keep the port of the sandbox (no SSH tunnel goes to 8900+N)
+    return {**os.environ, m["port_env"]: str(sandbox_port(n)), "VIEWKIT_LINK_PREFIX": "0", **(extra or {})}
 
 
 def copy_docs(m, box, srcs, app_dir=None):
@@ -489,27 +492,60 @@ def auto_on():
     return os.environ.get("VIEWKIT_AUTO_IMPROVE", "1") != "0"
 
 
+def auto_terminal():
+    """VIEWKIT_IMPROVE_TERMINAL=1: a failed run opens the terminal session of its note (open_fix) by itself."""
+    return os.environ.get("VIEWKIT_IMPROVE_TERMINAL") == "1"
+
+
 _user_path = None
+
+# The usual install folders of uv, claude, conda and gh. user_path() adds the folders that exist, also when the login
+# shell does not put them in PATH (a short ~/.zprofile, a slow ~/.zshrc, another shell): the tests then find uv.
+TOOL_DIRS = ["~/.local/bin", "~/.cargo/bin", "/opt/homebrew/bin", "/usr/local/bin", "~/miniforge3/bin",
+             "~/mambaforge/bin", "~/miniconda3/bin", "~/anaconda3/bin", "~/opt/anaconda3/bin", "~/.pixi/bin",
+             "/Library/TeX/texbin"]
+
+
+def shell_path():
+    """The PATH of the login shell of the user, as a list. [] when the shell gives no answer in 15 s."""
+    shell = os.environ.get("SHELL") or "/bin/zsh"
+    for flags in ("-ilc", "-lc"):  # an interactive shell reads ~/.zshrc (conda init writes there)
+        try:
+            r = subprocess.run([shell, flags, 'printf "\\n@@PATH@@%s\\n" "$PATH"'],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        line = next((x for x in r.stdout.splitlines() if x.startswith("@@PATH@@")), "")
+        if line:
+            return line[len("@@PATH@@"):].split(os.pathsep)
+    return []
 
 
 def user_path():
-    """PATH with the folders of the PATH of the login shell that it does not have, after its own folders (the tests put
-    their stand-in commands first). A server that a Finder app started (mdview.app) has only the PATH of launchd, and
-    its runs would not find uv, claude or conda. The server reads the shell one time (0.4 s), not each run: a run must
-    take the lock of its app at once, so that the notes run in the order they came."""
+    """PATH with the folders of the PATH of the login shell and of TOOL_DIRS that it does not have, after its own
+    folders (the tests put their stand-in commands first). A server that a Finder app started (mdview.app) has only
+    the PATH of launchd, and its runs would not find uv, claude or conda. The server reads the shell one time (0.4 s),
+    not each run: a run must take the lock of its app at once, so that the notes run in the order they came. A
+    failed read is not kept: the next call reads the shell again."""
     global _user_path
     if _user_path is None:
         have = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
-        try:
-            r = subprocess.run([os.environ.get("SHELL") or "/bin/zsh", "-ilc", 'printf "\\n@@PATH@@%s\\n" "$PATH"'],
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
-            line = next((x for x in r.stdout.splitlines() if x.startswith("@@PATH@@")), "")
-            shell = line[len("@@PATH@@"):].split(os.pathsep)
-        except (OSError, subprocess.SubprocessError):
-            shell = []
-        extra = [d for d in shell + [str(Path.home() / ".local/bin")] if d and d not in have and Path(d).is_dir()]
-        _user_path = os.pathsep.join(have + list(dict.fromkeys(extra)))
+        shell = shell_path()
+        extra = [d for d in shell + [os.path.expanduser(t) for t in TOOL_DIRS]
+                 if d and d not in have and Path(d).is_dir()]
+        path = os.pathsep.join(have + list(dict.fromkeys(extra)))
+        if not shell:
+            return path
+        _user_path = path
     return _user_path
+
+
+def missing_tool(cmd, path):
+    """The first word of a test command when it is not a command in `path` (for example uv), else None."""
+    word = (cmd.split() or [""])[0]
+    if not word or "/" in word or "=" in word or word in ("cd", "for", "if", "env"):
+        return None
+    return None if shutil.which(word, path=path) else word
 
 
 def spawn(action, app, app_dir, n, *args, kitdir=None):
@@ -524,6 +560,38 @@ def spawn(action, app, app_dir, n, *args, kitdir=None):
         sh = subprocess.Popen(["/bin/sh", "-c", '"$@" </dev/null &', "sh", *cmd], stdout=f, stderr=subprocess.STDOUT,
                               stdin=subprocess.DEVNULL, start_new_session=True, env={**os.environ, "PATH": user_path()})
     sh.wait()
+
+
+def fix_command(app, app_dir, n):
+    """The command of the terminal session of note n: `improverun.py fix`, with the runner of the live kit."""
+    st = read_status(app, n) or {}
+    runner = Path(st["kitdir"]) / "improverun.py" if st.get("kitdir") else RUNNER
+    live = st.get("live") or str(Path(app_dir).resolve())
+    return [sys.executable, str(runner), "fix", app, str(live), str(int(n))]
+
+
+def open_fix(app, app_dir, n):
+    """Open a terminal window with the interactive session of failed note n (improverun.py fix): Claude resumes the
+    session of the failed run, and when the user quits it, the runner tests the proposal again. On macOS it writes
+    STATUS_DIR/APP-N-fix.command and opens it in Terminal (or in the app that VIEWKIT_TERMINAL names, for example
+    iTerm). On another system, or with VIEWKIT_NO_OPEN=1 (the tests), it opens nothing. Returns {"opened", "command"}:
+    the page shows the command when no window opened."""
+    line = shlex.join(fix_command(app, app_dir, n))
+    if sys.platform != "darwin" or os.environ.get("VIEWKIT_NO_OPEN") == "1":
+        return {"opened": False, "command": line}
+    STATUS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    script = STATUS_DIR / f"{app}-{int(n)}-fix.command"
+    fd = os.open(script, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(f"#!/bin/sh\nexport PATH={shlex.quote(user_path())}\nprintf '\\033]0;improve {app} #{int(n)}\\007'\n"
+                f"exec {line}\n")
+    os.chmod(script, 0o700)
+    try:
+        r = subprocess.run(["open", "-a", os.environ.get("VIEWKIT_TERMINAL") or "Terminal", str(script)],
+                           capture_output=True, text=True, timeout=30)
+        return {"opened": r.returncode == 0, "command": line}
+    except (OSError, subprocess.SubprocessError):
+        return {"opened": False, "command": line}
 
 
 def number_of(url):
@@ -637,7 +705,8 @@ def runs(app, limit=15):
 
 def dash_api(app, app_dir, method, op=None, doc=None, back=None):
     """The /api/improve/dash route. GET: {drafts, runs, auto}. POST {action}: "add" {text, context}, "edit" {id, text},
-    "delete" {id}, "send" (all the waiting notes). Returns (http code, JSON). `doc` and `back` are the open document
+    "delete" {id}, "send" (all the waiting notes),
+    "answer" {n, text} (an answer, or Try again), "fix" {n} (Fix in terminal: open_fix). Returns (http code, JSON). `doc` and `back` are the open document
     and its live link: they stay on this computer, for the preview of the note."""
     def view():
         return {"drafts": [{k: d.get(k) for k in ("id", "text", "time", "scope")} for d in drafts(app)],
@@ -646,10 +715,16 @@ def dash_api(app, app_dir, method, op=None, doc=None, back=None):
         return 200, view()
     op = op or {}
     action = str(op.get("action", ""))
+    if action == "fix":  # Fix in terminal: an interactive session of Claude on a failed proposal (open_fix)
+        n = op.get("n")
+        st = read_status(app, n) if isinstance(n, int) else None
+        if not st or st.get("state") not in ("failed", "fixing"):
+            return 409, {"error": "Only a failed proposal opens in a terminal."}
+        return 200, {**view(), **open_fix(app, app_dir, n)}
     if action == "answer":  # an answer to a question of Claude, or Try again after a failure: the run starts again
         n = op.get("n")
         st = read_status(app, n) if isinstance(n, int) else None
-        if not st or st.get("state") not in ("question", "failed"):
+        if not st or st.get("state") not in ("question", "failed", "fixing"):
             return 409, {"error": "This note does not wait for an answer."}
         text = str(op.get("text") or "").strip()[:TEXT_MAX]
         if st.get("state") == "question" and not text:
@@ -665,7 +740,7 @@ def dash_api(app, app_dir, method, op=None, doc=None, back=None):
         write_status(app, n, state="queued", message="Claude works on your answer." if text else "Claude tries again.",
                      error=None, live=st.get("live") or str(Path(app_dir).resolve()), kitdir=str(RUNNER.parent))
         # Try again with no text after a failure: the tests again, without Claude (retest falls back to implement).
-        spawn("retest" if st.get("state") == "failed" and not text else "implement", app, st.get("live") or app_dir, n)
+        spawn("retest" if st.get("state") in ("failed", "fixing") and not text else "implement", app, st.get("live") or app_dir, n)
         return 200, view()
     with _drafts_lock:
         items = drafts(app)

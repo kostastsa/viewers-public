@@ -156,7 +156,7 @@ button.pin::before{content:"💬"}
 #doc .block-edit textarea{font:13px/1.5 ui-monospace,Menlo,monospace;min-height:0;resize:vertical}
 @media (max-width:860px){#doc .xblk,#doc .eblk{right:0}#doc .eblk{right:22px;top:.2em}}
 
-/* ----- the Aa menu: the fonts of the page (fontMenu in viewer.js) ----- */
+/* ----- the Aa menu: the fonts and the colors of the page (fontMenu in viewer.js) ----- */
 #fontBtn{font-size:11px;padding:0 8px;line-height:18px}
 #fontMenu{position:fixed;z-index:20;background:var(--panel);border:1px solid var(--border);padding:10px 12px;font:12px var(--ui);
   color:var(--fg);box-shadow:0 8px 24px rgba(0,0,0,.4);display:grid;grid-template-columns:auto auto;gap:8px 12px;align-items:center}
@@ -166,6 +166,12 @@ button.pin::before{content:"💬"}
 #fontMenu .seg button{font-size:11.5px;padding:2px 9px;margin-left:-1px}
 #fontMenu .seg button.on{background:var(--accent);border-color:var(--accent);color:var(--bg)}
 #fontMenu .note{grid-column:1/-1;color:var(--muted);font-size:11px}
+#fontMenu input.tune{width:170px;margin:0;accent-color:var(--accent);cursor:pointer}
+#fontMenu input.tune[data-key="hue"]{accent-color:var(--fg);appearance:none;height:8px;border-radius:4px;
+  background:linear-gradient(90deg,hsl(0 80% 60%),hsl(60 80% 60%),hsl(120 80% 60%),hsl(180 80% 60%),hsl(240 80% 60%),hsl(300 80% 60%),hsl(360 80% 60%))}
+#fontMenu input.tune[data-key="hue"]::-webkit-slider-thumb{appearance:none;width:12px;height:16px;border-radius:3px;
+  background:hsl(var(--tune-hue,0) 80% 60%);border:2px solid var(--fg)}
+#fontMenu input.tune[data-key="hue"]::-moz-range-thumb{width:8px;height:12px;border-radius:3px;background:hsl(var(--tune-hue,0) 80% 60%);border:2px solid var(--fg)}
 
 /* ----- contents (left) ----- */
 #toc{grid-column:1;font:12px/1.4 var(--ui);position:sticky;top:57px;align-self:flex-start;
@@ -173,6 +179,12 @@ button.pin::before{content:"💬"}
 #toc h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0;font-weight:600}
 #toc .head{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px}
 #tocHide{font-size:12px;padding:0 7px;line-height:18px}
+#toc .tbtns{display:flex;gap:4px}
+#tabsBtn{font-size:11px;padding:0 7px;line-height:18px}
+#tabsBtn[aria-pressed=true]{background:var(--claude)}
+body.kit-tabs #toc a.top{margin-top:3px}
+body.kit-tabs #toc a.tabon{color:var(--fg);background:rgba(128,128,128,.08)}
+body.kit-tabs #toc a.title{cursor:default;color:var(--fg);background:none;border-left-color:transparent}
 #tocShow{display:none;position:fixed;left:10px;top:57px;z-index:4;font-size:14px;padding:3px 8px}
 body.notoc.hastoc #tocShow{display:block}
 #toc a{display:flex;gap:6px;align-items:baseline;color:var(--muted);text-decoration:none;padding:3px 6px;
@@ -344,13 +356,13 @@ body.chatopen aside{max-height:calc(100vh - 73px - var(--kit-chat-h,min(62vh,540
   <span id="counts"></span>
   <button id="tocBtn" type="button" hidden>Contents</button>
   <button id="foldBtn" type="button" hidden>Fold all</button>
-  <button id="fontBtn" type="button" title="Fonts of the page" aria-haspopup="true">Aa</button>
+  <button id="fontBtn" type="button" title="Fonts and colors of the page" aria-haspopup="true">Aa</button>
   <button id="undoBtn" type="button" title="Undo the last change made here (comment, suggestion, deleted block)">Undo</button>
   <button id="sideBtn" type="button">Comments</button>
   <span><span id="live"></span><span id="liveText">Live</span></span>
 </header>
 <main>
-  <nav id="toc" hidden><div class="head"><h2>Contents</h2><button id="tocHide" type="button">«</button></div><div id="tocList"></div></nav>
+  <nav id="toc" hidden><div class="head"><h2>Contents</h2><span class="tbtns"><button id="tabsBtn" type="button" title="Show one section at a time, as tabs (⌘/Ctrl+Shift+E)" hidden>Tabs</button><button id="tocHide" type="button">«</button></span></div><div id="tocList"></div></nav>
   <article id="doc"></article>
   <aside>
     <div class="head"><h2>Comments</h2><span class="hbtns"><button id="askClaude" type="button">Oracle</button><button id="addGeneral" type="button">+ comment</button></span></div>
@@ -359,7 +371,7 @@ body.chatopen aside{max-height:calc(100vh - 73px - var(--kit-chat-h,min(62vh,540
   </aside>
 </main>
 <button id="tocShow" type="button" aria-label="Show the contents">☰</button>
-<div id="fontMenu" role="dialog" aria-label="Fonts" hidden></div>
+<div id="fontMenu" role="dialog" aria-label="Fonts and colors" hidden></div>
 <div id="fab" hidden><button id="cbtn" type="button" title="Comment on the selected text (⌘/Ctrl+Shift+M)">💬 Comment</button><button id="hbtn" type="button" title="Highlight the selected text, with no comment (⌘/Ctrl+Shift+H)">🖍 Highlight</button></div>
 <dialog id="dlg">
   <form method="dialog">
@@ -393,6 +405,7 @@ body.chatopen aside{max-height:calc(100vh - 73px - var(--kit-chat-h,min(62vh,540
 
 <script src="/kit/kit.js"></script>
 <script src="/kit/components.js"></script>
+<script src="/kit/glossary.js"></script>
 <script src="/viewer.js"></script>
 </body>
 </html>

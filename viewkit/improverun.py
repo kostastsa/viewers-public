@@ -7,6 +7,9 @@
     improverun.py accept APP LIVE N           merge into main of the live checkouts (viewkit first), push, close
     improverun.py reject APP LIVE N [REASON]  close the issue, remove the proposal
     improverun.py retest APP LIVE N           Try again after failed tests: the tests and the next steps, no Claude
+    improverun.py fix APP LIVE N              In a terminal (improvekit.open_fix): an interactive Claude session on a
+                                              failed proposal (it resumes the session of the failed run); when the
+                                              user quits it, the run commits what is left and runs retest
 
 A proposal has two worktrees in ~/tools/viewers/wt/note-APP-N: APP (branch improve/note-N) and viewkit (branch
 improve/APP-note-N). Claude may edit both. When viewkit changes, the run also tests the other apps (viewkit/improve.json,
@@ -27,6 +30,7 @@ import fcntl
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -104,7 +108,7 @@ def claude_exe(m):
     raise Fail("Cannot find the claude command. Set VIEWKIT_CLAUDE to its path.")
 
 
-def run_claude(m, prompt, cwd, tools, disallowed=(), add_dirs=(), doc=None):
+def run_claude(m, prompt, cwd, tools, disallowed=(), add_dirs=(), doc=None, note=None):
     """One `claude -p` run. Returns its last text (the result). It uses the Claude Code account of `doc`, the document of
     the note (claudekit.account)."""
     cmd = [claude_exe(m), "-p", prompt, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits"]
@@ -116,6 +120,10 @@ def run_claude(m, prompt, cwd, tools, disallowed=(), add_dirs=(), doc=None):
     out = {"text": "", "error": False}
 
     def on_event(ev):
+        sid = ev.get("session_id")
+        if note and sid and sid != out.get("session"):  # Fix in terminal resumes this session (fix)
+            out["session"] = sid
+            ik.write_status(*note, session=sid)
         if ev.get("type") == "result":
             out.update(text=str(ev.get("result") or ""), error=bool(ev.get("is_error")), cost=ev.get("total_cost_usd"))
         elif ev.get("type") == "assistant":
@@ -152,21 +160,40 @@ def kit_branch(app, n):
     return f"improve/{app}-note-{n}"
 
 
-def other_apps():
-    """{app: [test commands]} of the apps, for a change of the kit. The tests set VIEWKIT_IMPROVE_APPS."""
+def other_apps(kit=None):
+    """{app: [test commands]} of the apps, for a change of the kit, from the improve.json of the kit folder `kit` (the
+    kit of the proposal), else of the live kit. The tests set VIEWKIT_IMPROVE_APPS."""
     if os.environ.get("VIEWKIT_IMPROVE_APPS"):
         return json.loads(os.environ["VIEWKIT_IMPROVE_APPS"])
+    for d in ([kit] if kit else []) + [KIT]:
+        try:
+            return json.loads((Path(d) / "improve.json").read_text(encoding="utf-8")).get("apps", {})
+        except (OSError, ValueError):
+            continue
+    return {}
+
+
+def tests_of(m, wt):
+    """The tests of the proposal in wt: the "tests" of its own improve.json. A proposal that keeps an old base (catch_up)
+    does not have the test files that main added later (ERRORS.md E25). Else the tests of the live manifest m."""
     try:
-        return json.loads((KIT / "improve.json").read_text(encoding="utf-8")).get("apps", {})
+        return ik.manifest(wt).get("tests", [])
     except (OSError, ValueError):
-        return {}
+        return m.get("tests", [])
 
 
 def run_cmds(cmds, cwd, m=None):
     """Run test commands in a folder. Returns (passed, the end of the output)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("VIEWKIT_PREVIEW") and k != (m or {}).get("port_env")}
+    env["PATH"] = ik.user_path()  # also when the runner did not come from spawn() (a terminal, another shell)
     for cmd in cmds:
         log("test:", cwd.name, cmd)
+        tool = ik.missing_tool(cmd, env["PATH"])
+        if tool:
+            hint = {"uv": " Install it: brew install uv (or curl -LsSf https://astral.sh/uv/install.sh | sh),"
+                          " then click Try again."}.get(tool, "")
+            return False, (f"{cwd.name}: {cmd}:\n{tool} is not installed, or it is not in a folder of PATH or of "
+                           f"improvekit.TOOL_DIRS.{hint}\nPATH: {env['PATH']}")
         try:
             r = subprocess.run(cmd, shell=True, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=1800)
         except subprocess.TimeoutExpired:
@@ -180,11 +207,11 @@ def run_tests(app, m, w, wt, kit_changed, live=None):
     """The tests of the app, and for a change of the kit also the tests of the other apps, each in a worktree of its
     main next to the kit worktree (so it uses the kit of the proposal). In the repository viewers, the other apps are
     folders of the same worktree."""
-    ok, out = run_cmds(m.get("tests", []), wt, m)
+    ok, out = run_cmds(tests_of(m, wt), wt, m)
     if not ok or not kit_changed:
         return ok, out
     if live and ik.mono_root(live):
-        for name, cmds in other_apps().items():
+        for name, cmds in other_apps(wt.parent / "viewkit").items():
             if name != app and (wt.parent / name).is_dir():
                 ok, out = run_cmds(cmds, wt.parent / name)
                 if not ok:
@@ -342,7 +369,8 @@ def after_claude(app, live, n, m, w, wt, kwt, bases, text, change):
             undo()
             return back("The change failed the tests. The proposal is as before.", out)
         comment(repo, n, "**Automatic proposal: the tests failed.** The proposal did not go to the preview.\n\n```\n"
-                + out[-1200:] + "\n```\n\nAnswer in the dashboard (Try again), or run `/improve " + app + "`.")
+                + out[-1200:] + "\n```\n\nAnswer in the dashboard (Try again, or Fix in terminal), or run `/improve "
+                + app + "`.")
         gh("issue", "edit", str(n), "-R", repo, "--add-label", "question")
         return ik.write_status(app, n, state="failed", message="The tests failed.", error=out)
     branch = f"improve/note-{n}"
@@ -385,7 +413,7 @@ def implement(app, live, n):
         w, wt, kwt = make_worktree(app, live, n)
         bases = (git(wt, "rev-parse", "HEAD"), git(kwt, "rev-parse", "HEAD"))
         tools, deny = code_tools(wt, kwt)
-        text = run_claude(m, f"/improve implement {app} {n}", wt, tools, deny, [w], note_doc(app, n))
+        text = run_claude(m, f"/improve implement {app} {n}", wt, tools, deny, [w], note_doc(app, n), (app, n))
         after_claude(app, live, n, m, w, wt, kwt, bases, text, change=False)
 
 
@@ -409,6 +437,102 @@ def retest(app, live, n):
         implement(app, live, n)
 
 
+def fix_prompt(app, live, n, st, m, w, wt, kwt):
+    """The first message of the terminal session: the failure, the worktrees, the tests and the rules."""
+    mono = ik.mono_root(live)
+    trees = (f"one worktree of the repository: {wt.parent} (the app in {wt}, the kit in {kwt})" if mono
+             else f"the app in {wt}, the kit in {kwt}")
+    log_lines = git(wt, "log", "--oneline", "main..HEAD", check=False).stdout.strip() or "(no commit yet)"
+    tests = "\n".join(f"    {c}" for c in m.get("tests", [])) or "    (none)"
+    return (f"The automatic run of note #{n} of {app} failed. The user now works with you in an interactive terminal "
+            f"session to fix the proposal.\n\n"
+            f"Note: {st.get('title') or ''} {st.get('issue') or ''}\n"
+            f"Status: {st.get('message') or 'failed'}\n"
+            f"Failure (the end of the output):\n```\n{(st.get('error') or '(no output)')[-2500:]}\n```\n\n"
+            f"Worktrees: {trees}.\nCommits of the proposal:\n{log_lines}\n\n"
+            f"The tests of the pipeline (run them in {wt}):\n{tests}\n"
+            f"If viewkit changes, the pipeline also runs the tests of the other apps (viewkit/improve.json, \"apps\").\n"
+            f"The run log: {ik.STATUS_DIR / f'{app}-{n}.log'}\n\n"
+            f"Rules: edit only in the worktrees, and commit there. Do not push, rebase, merge or close the issue. When "
+            f"the user quits this session (/exit), the runner commits what is left and runs the tests, the push and "
+            f"the preview of the pipeline again.\n\n"
+            f"Start: tell the user the cause of the failure in a few lines and propose a fix. Then wait for the user.")
+
+
+def ask(question):
+    """y/n in the terminal; Enter is yes. No terminal (stdin closed): no."""
+    try:
+        return input(question + " [Y/n] ").strip().lower() not in ("n", "no")
+    except EOFError:
+        return False
+
+
+def fix(app, live, n):
+    """Fix in terminal (improvekit.open_fix starts this in a terminal window). An interactive Claude session in the
+    worktree of the failed proposal: the first time it resumes the session of the failed `claude -p` run (status
+    "session"), then the newest session of the worktree (--continue). The run holds no lock during the session, only
+    for the worktree and for retest. When the user quits Claude, the run commits what is left and runs retest (the
+    tests, the push, the comment and the preview). If the tests fail again, the user can open the session again."""
+    m = ik.manifest(live)
+    with app_lock(app):
+        w, wt, kwt = make_worktree(app, live, n)
+
+    def hang_up(*_):  # the user closed the window: the status must not stay "fixing"
+        raise SystemExit(1)
+    signal.signal(signal.SIGHUP, hang_up)
+    first = True
+    try:
+        while True:
+            st = ik.read_status(app, n) or {}
+            ik.write_status(app, n, state="fixing", message="You and Claude fix the proposal in a terminal.")
+            env = claudekit.clean_env(doc=note_doc(app, n), local=False)
+            if TRACKER == "local":
+                env["PATH"] = f"{KIT / 'bin'}{os.pathsep}{env.get('PATH', '')}"
+                env["VIEWKIT_NOTES_REPO"] = REPO or ""
+            # The prompt goes before --add-dir: claude reads each word after --add-dir as a folder (ERRORS.md E25).
+            exe, dirs = claude_exe(m), ["--add-dir", str(w)]
+            sid = st.get("session") if first else None
+            if sid:
+                claudekit.carry_session(sid, env)  # the run can have used another account
+                cmd = [exe, "--resume", sid, fix_prompt(app, live, n, st, m, w, wt, kwt)] + dirs
+            elif first:
+                cmd = [exe, fix_prompt(app, live, n, st, m, w, wt, kwt)] + dirs
+            else:
+                cmd = [exe, "--continue", "The tests of the pipeline failed again:\n```\n"
+                       + (st.get("error") or "")[-2500:] + "\n```\nTell the user the cause and propose a fix."] + dirs
+            print(f"\n== improve {app} #{n}: Claude starts in {wt}. Quit Claude (/exit) to test the proposal.\n",
+                  flush=True)
+            t0 = time.time()
+            rc = subprocess.run(cmd, cwd=str(wt), env=env).returncode
+            if sid and rc != 0 and time.time() - t0 < 10:  # the session of the run is gone: a new session
+                print("The session of the run does not resume. A new session starts.", flush=True)
+                subprocess.run([exe, fix_prompt(app, live, n, st, m, w, wt, kwt)] + dirs, cwd=str(wt), env=env)
+            first = False
+            with app_lock(app):
+                commit_left(wt, f"Fix of note #{n}, in a terminal session\n\nNote: #{n}")
+                commit_left(kwt, f"Fix of the kit part of {app}#{n}, in a terminal session")
+                empty = commits(wt, "main..HEAD") + commits(kwt, "main..HEAD") == 0
+            if empty:
+                ik.write_status(app, n, state="failed", message="The proposal has no change.")
+                if ask("The proposal has no change. Open the session again?"):
+                    continue
+                break
+            print(f"\n== improve {app} #{n}: the tests of the pipeline run. The output is also in the run log.\n",
+                  flush=True)
+            retest(app, live, n)
+            st = ik.read_status(app, n) or {}
+            if st.get("state") != "failed":
+                print(f"\n== {st.get('message') or st.get('state')}" + (f"\n   {st['url']}" if st.get("url") else ""),
+                      flush=True)
+                break
+            print("\n== The tests failed again:\n" + (st.get("error") or "")[-1500:], flush=True)
+            if not ask("Open the session again?"):
+                break
+    finally:
+        if (ik.read_status(app, n) or {}).get("state") == "fixing":
+            ik.write_status(app, n, state="failed", message="The terminal session ended before the tests.")
+
+
 def change(app, live, n, feedback):
     m = ik.manifest(live)
     with app_lock(app):
@@ -419,7 +543,7 @@ def change(app, live, n, feedback):
         w, wt, kwt = make_worktree(app, live, n)
         bases = (git(wt, "rev-parse", "HEAD"), git(kwt, "rev-parse", "HEAD"))
         tools, deny = code_tools(wt, kwt)
-        text = run_claude(m, f"/improve change {app} {n}", wt, tools, deny, [w], note_doc(app, n))
+        text = run_claude(m, f"/improve change {app} {n}", wt, tools, deny, [w], note_doc(app, n), (app, n))
         after_claude(app, live, n, m, w, wt, kwt, bases, text, change=True)
 
 
@@ -590,6 +714,8 @@ def main(argv):
             change(app, live, n, rest)
         elif action == "retest":
             retest(app, live, n)
+        elif action == "fix":
+            fix(app, live, n)
         elif action == "accept":
             accept(app, live, n)
         elif action == "reject":
@@ -602,6 +728,9 @@ def main(argv):
         keep = action == "change" and st.get("url")
         ik.write_status(app, n, state="preview" if keep else "failed", error=str(e)[-1500:],
                         message="The change failed." if keep else "The run failed.")
+    if action in ("implement", "retest") and ik.auto_terminal() \
+            and (ik.read_status(app, n) or {}).get("state") == "failed":
+        log("open the terminal session:", ik.open_fix(app, live, n))
     log("end", action, app, n)
 
 

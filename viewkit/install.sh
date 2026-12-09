@@ -16,7 +16,7 @@
 #   3. links the skills of viewkit/skills into the skills folder of Claude Code
 #   4. builds the small macOS apps that open files from Finder (macOS only)
 #   5. builds the shared Python interpreter of pyview (numpy, pandas, matplotlib, ...)
-#   6. tells you which external tools it cannot find (pandoc, poppler, latexmk, claude, gh)
+#   6. tells you which external tools it cannot find (pandoc, poppler, latexmk, claude, uv, gh)
 # You can run it again. It changes only what is not correct.
 #
 # Options:
@@ -177,6 +177,8 @@ need() {  # need <command> <what uses it> <how to install>
 need pandoc    "mdview and pageview need it"            "brew install pandoc"
 need pdftotext "pdfview text and pdfview crop need it"  "brew install poppler"
 need claude    "the chat and the Oracle button need it" "https://claude.com/claude-code"
+need uv        "the browser tests and the improve loop need it (uv run --with playwright)" \
+               "brew install uv (or curl -LsSf https://astral.sh/uv/install.sh | sh)"
 command -v latexmk >/dev/null 2>&1 || [ -x /Library/TeX/texbin/latexmk ] || [ ! -d "$TOOLS/texview" ] \
   || warn "latexmk is missing: texview needs it to compile (brew install --cask mactex-no-gui)"
 need gh        "optional: notes as GitHub issues (without it, the notes stay in the local tracker)" "brew install gh"

@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+os.environ["VIEWKIT_LINK_PREFIX"] = "0"  # the printed links keep the port of the server (serverkit.link_port)
 
 HERE = Path(__file__).resolve().parent
 PDFVIEW = str(HERE.parent / "pdfview.py")
@@ -283,6 +284,8 @@ try:
         # --- a general comment
         pg.locator("#generalBtn").click()
         pg.locator(".composer textarea").fill("A general note.")
+        check("the save button of a general comment says just Comment",
+              pg.locator(".composer button.on").inner_text().strip() == "Comment")
         pg.locator(".composer button", has_text="Comment").click()
         pg.wait_for_selector('.thread[data-t="3"]', timeout=5000)
         check("a general comment has no anchor and is listed first", "anchor" not in comments()[2]
@@ -669,6 +672,37 @@ try:
         check("⌘/Ctrl+Shift+H highlights the selection", len(hdata()) == 1 and hdata()[0]["anchor"]["quote"] == "The constant c", hdata())
         r = cli("list", str(pdf))
         check("pdfview list shows the highlights after the comments", "Highlights (no comment): 1" in r.stdout and '"The constant c"' in r.stdout, r.stdout[-200:])
+        # a highlight on three lines: no part of it has two boxes (two boxes make a line darker)
+        pg.evaluate("""() => { const sp = [...document.querySelectorAll('.page[data-n="1"] .textLayer span')];
+          const a = sp.find(s => s.textContent.includes('We show that')), c = sp.find(s => s.textContent.includes('The figure below'));
+          const r = document.createRange(); r.setStart(a.firstChild, 20); r.setEnd(c.firstChild, 10);
+          getSelection().removeAllRanges(); getSelection().addRange(r); }""")
+        pg.wait_for_selector("#hbtn", state="visible", timeout=3000)
+        pg.locator("#hbtn").click()
+        pg.wait_for_function("() => document.querySelectorAll('.page[data-n=\"1\"] .marks div.hl[data-h=\"2\"]').length > 0", timeout=5000)
+        boxes = pg.evaluate("""() => [...document.querySelectorAll('.page[data-n="1"] .marks div.hl[data-h="2"]')].map(d => {
+          const r = d.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })""")
+        overlap = [(p, q) for i, p in enumerate(boxes) for q in boxes[i + 1:]
+                   if min(p[2], q[2]) - max(p[0], q[0]) > 0.5 and min(p[3], q[3]) - max(p[1], q[1]) > 0.5]
+        check("a highlight on three lines has one box for each line, with no overlap", len(boxes) == 3 and not overlap, (boxes, overlap))
+        # the colors of a highlight: in its menu; the next highlight takes the last color
+        green = pg.evaluate("() => getComputedStyle(document.querySelector('.marks div.hl[data-h=\"2\"]')).backgroundColor")
+        pg.locator('.page[data-n="1"] .marks div.hl[data-h="2"]').first.click()
+        pg.wait_for_selector("#hmenu", state="visible", timeout=3000)
+        check("the menu of a highlight has five colors, and its color is on",
+              pg.locator("#hcolors .sw").count() == 5 and pg.locator("#hcolors .sw.on").get_attribute("data-c") == "green")
+        pg.locator('#hcolors .sw[data-c="blue"]').click()
+        pg.wait_for_function("() => document.querySelector('.marks div.hl[data-h=\"2\"]')?.dataset.c === 'blue'", timeout=5000)
+        blue = pg.evaluate("() => getComputedStyle(document.querySelector('.marks div.hl[data-h=\"2\"]')).backgroundColor")
+        h2 = next((h for h in hdata() if h["id"] == 2), {})
+        check("a color in the menu changes the color of the highlight", h2.get("color") == "blue" and blue != green, (h2, green, blue))
+        pg.evaluate(SELECT, [1, "See Section 2", "Section 2"])
+        pg.wait_for_selector("#hbtn", state="visible", timeout=3000)
+        pg.keyboard.press("Control+Shift+H")
+        pg.wait_for_timeout(800)
+        check("the next highlight takes the last color", hdata()[-1]["anchor"]["quote"] == "Section 2" and hdata()[-1].get("color") == "blue", hdata())
+        r = cli("list", str(pdf))
+        check("pdfview list shows the color of a highlight", '"Section 2"  [blue]' in r.stdout, r.stdout[-300:])
 
         # --- notes to the app (self-improving apps): the dashboard and the note subcommand
         def issues():
@@ -777,7 +811,8 @@ try:
         check("the folder page lists the PDF with its open comments", "paper.pdf" in pg2.inner_text("body")
               and "open" in pg2.inner_text("body"), pg2.inner_text("body"))
         check("the folder page does not list the hidden comments folder", ".pdfview" not in pg2.inner_text("body"))
-        check("the folder page has the pdfview icon", 'href="/kit/icons/pdf.png?v=2"' in pg2.content()
+        check("the folder page has the pdfview icon, with an address of its own (serverkit.icon_html)",
+              'href="/kit/icons/pdf.png?v=' in pg2.content() and 'pdf.png?v=2"' not in pg2.content()
               and pg2.request.get(f"{BASE}/kit/icons/pdf.png").headers["content-type"] == "image/png")
         r = pg2.goto(f"{BASE}/pdf?f=" + str(side.relative_to(Path.home())))
         check("the server does not serve the hidden comments file", r.status == 404, r.status)

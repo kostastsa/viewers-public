@@ -1,5 +1,5 @@
 // The editor pyview uses for cells. Built once into vendor/codemirror.js (see vendor/codemirror-src/).
-import {EditorView, keymap, drawSelection, highlightActiveLine, dropCursor} from '@codemirror/view';
+import {EditorView, ViewPlugin, Decoration, keymap, drawSelection, highlightActiveLine, dropCursor} from '@codemirror/view';
 import {EditorState, Prec} from '@codemirror/state';
 import {defaultKeymap, history, historyKeymap, indentWithTab} from '@codemirror/commands';
 import {python} from '@codemirror/lang-python';
@@ -33,7 +33,20 @@ const highlight = HighlightStyle.define([
   {tag: t.monospace, color: 'var(--str)'},
 ]);
 
-// opts: doc, language ('python' | 'markdown'), run(stay), cancel, split, onInput
+// Python: the spans of the tokenizer of viewer.js (opts.tokens), with its tk- classes, so the editor has the colors of the view.
+const tokenMarks = tokens => {
+  const marks = {};
+  return ViewPlugin.fromClass(class {
+    constructor(view) { this.decorations = this.build(view); }
+    update(u) { if (u.docChanged) this.decorations = this.build(u.view); }
+    build(view) {
+      return Decoration.set(tokens(view.state.doc.toString()).map(([a, b, c]) =>
+        (marks[c] || (marks[c] = Decoration.mark({class: 'tk-' + c}))).range(a, b)), true);
+    }
+  }, {decorations: v => v.decorations});
+};
+
+// opts: doc, language ('python' | 'markdown'), tokens (text => [[from, to, class]], optional), run(stay), cancel, split, onInput
 window.PyviewCM = {
   create(parent, opts) {
     const cmd = fn => () => { fn(); return true; };
@@ -45,7 +58,7 @@ window.PyviewCM = {
           history(), drawSelection(), dropCursor(), indentOnInput(), bracketMatching(), closeBrackets(),
           indentUnit.of('    '), EditorState.tabSize.of(4),
           opts.language === 'markdown' ? markdown() : python(),
-          syntaxHighlighting(highlight), theme,
+          opts.tokens ? tokenMarks(opts.tokens) : syntaxHighlighting(highlight), theme,
           Prec.highest(keymap.of([
             {key: 'Shift-Enter', run: cmd(() => opts.run(false))},
             {key: 'Mod-Enter', run: cmd(() => opts.run(true))},

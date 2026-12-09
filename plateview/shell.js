@@ -50,6 +50,7 @@ const oneLine = s => String(s).replace(/\s+/g, ' ').trim();
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const typing = t => t && t.closest && t.closest('input, textarea, select, [contenteditable]');
 const STATE = {session: 'kept while its Claude session runs', tab: 'kept while a tab shows it', new: 'new',
+               preview: 'kept while the preview runs',
                kept: 'kept', null: 'deleted soon'};
 
 // ------------------------------------------------------------ the theme: system, light or dark
@@ -59,6 +60,65 @@ function theme(t) {
   $('themeBtn').textContent = {system: '◐ Auto', light: '☀ Light', dark: '☾ Dark'}[t] || '◐ Auto';
   toPlate({op: 'theme', theme: t});
 }
+
+// ------------------------------------------------------------ the fonts of the plate (the Aa button in the bar)
+// The font and the size of the titles and of the text. The choice is the same for all plates (localStorage). The plate
+// gets it in its address and by a message (runtime.js, setFonts). A deck keeps the look of its stylesheet.
+const FONT_DEFAULT = {title: 'condensed', ts: 0, text: 'sans', xs: 0};
+let fonts = (() => { try { return {...FONT_DEFAULT, ...JSON.parse(stored('fonts') || '{}')}; } catch (e) { return {...FONT_DEFAULT}; } })();
+const plateSrc = extra => `/p/${PID}/plate?theme=${stored('theme') || 'system'}` +
+  (deck ? '' : `&fonts=${enc(JSON.stringify(fonts))}`) + (extra || '');
+function setFont(change) {
+  fonts = change ? {...fonts, ...change} : {...FONT_DEFAULT};
+  store('fonts', JSON.stringify(fonts));
+  toPlate({op: 'fonts', fonts});
+  drawFontMenu();
+}
+function drawFontMenu() {
+  const menu = $('fontMenu');
+  const seg = (key, opts) => {
+    const s = el('span', 'seg');
+    for (const [v, label, title] of opts) {
+      const b = btn(label, title, () => setFont({[key]: v}));
+      b.classList.toggle('on', fonts[key] === v);
+      s.append(b);
+    }
+    return s;
+  };
+  // A− and A+, and between them the size now: a click on it gives the default size
+  const size = (key, lo, hi, label) => {
+    const s = el('span', 'seg');
+    s.append(btn('A−', 'Smaller', () => setFont({[key]: Math.max(lo, fonts[key] - 1)})),
+      btn(label(fonts[key]), 'The default size', () => setFont({[key]: 0})),
+      btn('A+', 'Larger', () => setFont({[key]: Math.min(hi, fonts[key] + 1)})));
+    return s;
+  };
+  const row = (label, node) => menu.append(el('span', 'lab', label), node);
+  menu.replaceChildren();
+  row('Titles', seg('title', [['condensed', 'Condensed', 'IBM Plex Sans Condensed, the default of a plate'],
+    ['sans', 'Sans', 'IBM Plex Sans'], ['serif', 'Serif', 'Iowan Old Style, or Georgia'], ['mono', 'Mono', 'IBM Plex Mono']]));
+  row('Title size', size('ts', -3, 6, n => (100 + 10 * n) + ' %'));
+  row('Text', seg('text', [['sans', 'Sans', 'IBM Plex Sans, the default of a plate'],
+    ['serif', 'Serif', 'Iowan Old Style, or Georgia'], ['mono', 'Mono', 'IBM Plex Mono']]));
+  row('Text size', size('xs', -3, 7, n => (15 + n) + ' px'));
+  const note = el('span', 'note', 'For all plates. A plate with its own fonts keeps them. ');
+  note.append(btn('Default', 'The fonts and the sizes of plate.css', () => setFont(null), 'link'));
+  menu.append(note);
+}
+function fontMenu(open) {
+  const menu = $('fontMenu');
+  if (!open) { menu.hidden = true; return; }
+  drawFontMenu();
+  menu.hidden = false;
+  const r = $('fontBtn').getBoundingClientRect();
+  menu.style.top = r.bottom + 6 + 'px';
+  menu.style.left = Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + 'px';
+}
+$('fontBtn').onclick = e => { e.stopPropagation(); fontMenu($('fontMenu').hidden); };
+$('fontMenu').addEventListener('click', e => e.stopPropagation());
+document.addEventListener('click', () => fontMenu(false));
+addEventListener('blur', () => fontMenu(false));  // a click in the plate
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('fontMenu').hidden) fontMenu(false); });
 
 // ------------------------------------------------------------ a plate
 const S = {
@@ -107,7 +167,7 @@ async function openPlate() {
   f.setAttribute('allow', 'clipboard-write');
   f.title = S.meta.title;
   f.addEventListener('load', () => { S.lost.clear(); sendMarks(); });
-  f.src = `/p/${PID}/plate?theme=${stored('theme') || 'system'}`;
+  f.src = plateSrc();
   $('stage').append(f);
   setInterval(poll, 2000);
   oracleCall();
@@ -152,6 +212,10 @@ addEventListener('message', async ev => {
       const d = await getJSON(`/api/json?p=${PID}&path=${enc(m.path)}`);
       files['json:' + m.path] = d.state;
       reply(d.json);
+    } else if (m.op === 'glossary') {
+      const d = await getJSON(`/api/glossary?p=${PID}&path=${enc(m.path)}`);
+      files['glossary:' + m.path] = d.state;
+      reply(d.entries);
     } else if (m.op === 'file') {
       const r = await fetchOk('GET', `/api/file?p=${PID}&path=${enc(m.path)}`);
       const buf = await r.arrayBuffer();
@@ -186,6 +250,7 @@ const BRIDGE = {
     const t = (S.meta ? S.meta.threads : []).find(x => x.anchor && x.anchor.col != null && sameCell(x.anchor, a));
     if (t) setActive(t.id, true);
   },
+  uncell() { if (S.sel && S.sel.col != null) { S.sel = null; $('cbtn').style.display = 'none'; } },  // the cell is not selected now
   pick(m) { if (Number.isInteger(m.id)) setActive(m.id, true); },  // a click on marked words
   lost(m) {
     const ids = new Set((Array.isArray(m.ids) ? m.ids : []).filter(Number.isInteger));
@@ -196,6 +261,7 @@ const BRIDGE = {
   draft(m) { if (S.comp && S.comp.type === 'new') { S.comp.rect = cleanRect(m.rect) || S.comp.rect; placePop(); } },
   deck(m) {  // a deck (deck.js): the slide that it shows, its notes, and a request for the full screen
     deck = deck || {slide: '', notes: false};
+    $('fontBtn').hidden = true;  // a deck keeps the look of its stylesheet
     if (typeof m.slide === 'string') deck.slide = str(m.slide, 200);
     if (typeof m.notes === 'boolean') deck.notes = m.notes;
     if (m.full) {
@@ -204,6 +270,7 @@ const BRIDGE = {
       else if (f && f.requestFullscreen) f.requestFullscreen().catch(e => toast('No full screen: ' + e.message));
     }
   },
+  tab(m) { if (typeof m.tab === 'string') tabAt = str(m.tab, 100); },  // the open tab of the plate (runtime.js)
   key(m) {  // a key of this page, pushed while the plate has the focus
     if (!['KeyS', 'KeyM', 'Period', 'Backslash', 'KeyP'].includes(m.code)) return;
     document.dispatchEvent(new KeyboardEvent('keydown', {code: m.code, key: str(m.key, 4), metaKey: !!m.meta,
@@ -212,6 +279,7 @@ const BRIDGE = {
 };
 const sameCell = (x, y) => x.table === y.table && String(x.row) === String(y.row) && String(x.col) === String(y.col);
 let deck = null;  // a deck: {slide, notes}, from its messages
+let tabAt = '';  // the open tab of a plate with tabs: it opens again when the plate loads again
 const DECK_KEYS = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' ',
                    'n', 'N', 'g', 'G', 'f', 'F'];
 document.addEventListener('fullscreenchange', () => toPlate({op: 'deckfull', on: document.fullscreenElement === $('frame')}));
@@ -504,8 +572,8 @@ async function poll() {
       files = {};
       $('err').classList.remove('on');
       // a deck opens again at the same slide, with the notes as they were
-      const at = deck ? `&slide=${enc(deck.slide)}${deck.notes ? '&notes=1' : ''}` : '';
-      $('frame').src = `/p/${PID}/plate?theme=${stored('theme') || 'system'}${at}&v=${Date.now()}`;
+      const at = deck ? `&slide=${enc(deck.slide)}${deck.notes ? '&notes=1' : ''}` : tabAt ? `&tab=${enc(tabAt)}` : '';
+      $('frame').src = plateSrc(`${at}&v=${Date.now()}`);
       await loadMeta();
     } else {
       const changed = Object.keys(v.files).filter(p => p in files && files[p] !== v.files[p]);

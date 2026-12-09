@@ -52,52 +52,75 @@ function openMenu(anchor, items) {
   setTimeout(() => document.addEventListener('mousedown', close, true), 0);
 }
 
-// ------------------------------------------------------------ Python highlighting (display only)
+// ------------------------------------------------------------ Python highlighting
+// One tokenizer for the view and the cell editor, so that both show the same colors (pyview#51).
 const KW = new Set('False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case'.split(' '));
 const BI = new Set('print len range int float str list dict set tuple bool open enumerate zip map filter sum min max abs sorted reversed isinstance type super self cls object repr round any all iter next input format getattr setattr hasattr vars dir id hash bytes callable'.split(' '));
 const tok = (c, s) => `<span class="tk-${c}">${esc(s)}</span>`;
 
-function hlLines(lines) {
+// For each line, the colored spans [start, end, class] (class: kw str num com bi def). The rest of the line is plain.
+function pyTokens(lines) {
   let tq = null;
   return lines.map(line => {
-    let i = 0, h = '', prev = '';
-    const n = line.length;
+    let i = 0, prev = '';
+    const n = line.length, out = [];
+    const add = (c, a, b) => { b = Math.min(b, n); if (b > a) out.push([a, b, c]); };
     while (i < n) {
       if (tq) {
         const j = line.indexOf(tq, i);
-        if (j < 0) { h += tok('str', line.slice(i)); i = n; } else { h += tok('str', line.slice(i, j + 3)); i = j + 3; tq = null; }
+        if (j < 0) { add('str', i, n); i = n; } else { add('str', i, j + 3); i = j + 3; tq = null; }
         continue;
       }
       const ch = line[i];
-      if (ch === '#') { h += tok('com', line.slice(i)); i = n; }
+      if (ch === '#') { add('com', i, n); i = n; }
       else if (ch === '"' || ch === "'") {
         const t3 = ch.repeat(3);
         if (line.startsWith(t3, i)) {
           const j = line.indexOf(t3, i + 3);
-          if (j < 0) { h += tok('str', line.slice(i)); tq = t3; i = n; } else { h += tok('str', line.slice(i, j + 3)); i = j + 3; }
+          if (j < 0) { add('str', i, n); tq = t3; i = n; } else { add('str', i, j + 3); i = j + 3; }
         } else {
           let j = i + 1;
           while (j < n && line[j] !== ch) j += line[j] === '\\' ? 2 : 1;
-          h += tok('str', line.slice(i, j + 1)); i = j + 1;
+          add('str', i, j + 1); i = j + 1;
         }
       } else if (/[A-Za-z_]/.test(ch)) {
         let j = i + 1;
         while (j < n && /\w/.test(line[j])) j++;
         const w = line.slice(i, j);
-        if (prev === 'def' || prev === 'class') h += tok('def', w);
-        else if (KW.has(w)) h += tok('kw', w);
-        else if (BI.has(w) && line[j] === '(' || w === 'self') h += tok('bi', w);
-        else h += esc(w);
+        if (prev === 'def' || prev === 'class') add('def', i, j);
+        else if (KW.has(w)) add('kw', i, j);
+        else if (BI.has(w) && line[j] === '(' || w === 'self') add('bi', i, j);
         prev = w; i = j; continue;
       } else if (/\d/.test(ch) && !/\w/.test(line[i - 1] || ' ')) {
         let j = i + 1;
         while (j < n && /[\w.]/.test(line[j])) j++;
-        h += tok('num', line.slice(i, j)); i = j;
-      } else { h += esc(ch); i++; }
+        add('num', i, j); i = j;
+      } else i++;
       if (!/\s/.test(ch)) prev = '';
     }
-    return h;
+    return out;
   });
+}
+
+// The view: one HTML string for each line.
+function hlLines(lines) {
+  return pyTokens(lines).map((spans, k) => {
+    const line = lines[k];
+    let h = '', i = 0;
+    for (const [a, b, c] of spans) { h += esc(line.slice(i, a)) + tok(c, line.slice(a, b)); i = b; }
+    return h + esc(line.slice(i));
+  });
+}
+
+// The editor: the same spans, as offsets in the full text. CodeMirror marks them with the same tk- classes.
+function pyRanges(text) {
+  const lines = text.split('\n'), out = [];
+  let off = 0;
+  pyTokens(lines).forEach((spans, k) => {
+    for (const [a, b, c] of spans) out.push([off + a, off + b, c]);
+    off += lines[k].length + 1;
+  });
+  return out;
 }
 
 // ------------------------------------------------------------ markdown (small, with maths left for MathJax)
@@ -317,7 +340,8 @@ function makeEditor(c, text) {
   const save = () => saveEdit(c.idx);  // Esc: keep the text and leave, without running
   const split = () => splitAtCursor(c.idx);
   if (window.PyviewCM) {
-    const ed = PyviewCM.create(wrap, {doc: text, language: c.kind === 'markdown' ? 'markdown' : 'python', run, cancel: save, split});
+    const py = c.kind !== 'markdown';
+    const ed = PyviewCM.create(wrap, {doc: text, language: py ? 'python' : 'markdown', tokens: py ? pyRanges : null, run, cancel: save, split});
     wrap.getValue = ed.getValue; wrap.cursorLine = ed.cursorLine; wrap.focusEnd = ed.focusEnd;
     wrap.ensureFocus = () => { if (!ed.hasFocus()) ed.focus(); };
   } else textBox(wrap, c, text, save, run, split);
@@ -811,6 +835,20 @@ $('tocShow').onclick = () => setToc(true);
 addEventListener('keydown', ev => { if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.code === 'Backslash') { ev.preventDefault(); setToc(!tocOn); } });
 setToc((() => { try { return localStorage.getItem('pyview.toc'); } catch (e) { return null; } })() !== 'off');
 
+// Hide code: the code of all the code cells goes out of view, and the titles and the outputs stay.
+// Only the view changes (not the file, not the tag [hide]). The viewer keeps the choice.
+let codeOff = false;
+function setCodeOff(off) {
+  codeOff = off;
+  document.body.classList.toggle('nocode', off);
+  $('codeBtn').textContent = off ? 'Show code' : 'Hide code';
+  $('codeBtn').setAttribute('aria-pressed', String(off));
+  $('codeBtn').title = (off ? 'Show' : 'Hide') + ' the code of all the cells (Shift+H). The file does not change.';
+  try { localStorage.setItem('pyview.code', off ? 'off' : 'on'); } catch (e) { /* not saved */ }
+}
+$('codeBtn').onclick = () => setCodeOff(!codeOff);
+setCodeOff((() => { try { return localStorage.getItem('pyview.code'); } catch (e) { return null; } })() === 'off');
+
 let sideOn = true;
 function setSide(on) {
   sideOn = on;
@@ -956,6 +994,7 @@ document.addEventListener('keydown', ev => {
   }
   if (mod && ev.key !== 'Enter') return;
   if (ev.key === 'ArrowDown' || ev.key === 'j') { ev.preventDefault(); if (k + 1 < cells.length) select(cells[k + 1].idx); else if (k < 0 && cells.length) select(cells[0].idx); }
+  else if (ev.key === 'H') { ev.preventDefault(); setCodeOff(!codeOff); }
   else if (ev.key === 'ArrowUp' || ev.key === 'k') { ev.preventDefault(); if (k > 0) select(cells[k - 1].idx); }
   else if (S.sel == null) return;
   else if (ev.key === 'Enter' && (ev.shiftKey || mod)) {

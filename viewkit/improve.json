@@ -8,7 +8,9 @@
     ],
     "mdview": [
       "uv run --with playwright python tests/chat_browser_test.py",
-      "uv run --with playwright python tests/blocks_browser_test.py"
+      "uv run --with playwright python tests/blocks_browser_test.py",
+      "uv run --with playwright python tests/glossary_browser_test.py",
+      "uv run --with playwright python tests/tabs_browser_test.py"
     ],
     "pyview": [
       "python3 tests/chat_test.py",
@@ -20,7 +22,8 @@
     ],
     "plateview": [
       "python3 tests/test_ops.py",
-      "uv run --with playwright python tests/browser_test.py"
+      "uv run --with playwright python tests/browser_test.py",
+      "uv run --with playwright python tests/glossary_browser_test.py"
     ]
   }
 }

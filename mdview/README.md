@@ -20,6 +20,7 @@ git and re-opening, and Claude can read them as plain text.
 | `../viewkit/` | The code that mdview and pyview share (server life cycle, the Claude chat run, the chat panel with its pulse and hotkey, the stand-in `claude` for the tests). It must be in the folder next to `mdview`, as `~/tools/viewers/viewkit` |
 | `tests/blocks_browser_test.py` | Browser test of the tables (card, sort, grid editor, Undo) and the blocks, with comments and suggested changes in them. Run: `uv run --with playwright python tests/blocks_browser_test.py` (port 8835). |
 | `tests/chat_browser_test.py` | Browser test of the chat panel. Needs Playwright and pandoc. Run: `uv run --with playwright python tests/chat_browser_test.py`. It makes its temporary folder in `tests/tmp/` (Git ignores it) and deletes it at the end. Set `MDVIEW_KEEP_TMP=1` to keep it. |
+| `tests/tabs_browser_test.py` | Browser test of the tab view: the tabs, the sub-tabs of a long section, the entries of the contents, Next, a comment or a link in another tab, a reload, a change of the file, the key, and a lone `#` title. Run: `uv run --with playwright python tests/tabs_browser_test.py`. |
 | `~/.local/bin/mdview` | Link to `mdview.py`, so `mdview` works from any folder |
 | `../viewkit/skills/answer-comments/` | `/answer-comments`: Claude answers the comments in a file, proposing changes as suggestions (`--direct` to edit directly). `install.sh` of viewkit links it into `~/.claude/skills/`. |
 
@@ -78,6 +79,7 @@ If port 8765 is taken, set `MDVIEW_PORT`.
   - A table that is not a plain pipe table (for example in a quote, or with a row that has more cells than the header) opens as Markdown text.
   - **Best values:** put the table in a block `::: {.table best="Accuracy:max Loss:min"}` … `:::` to mark the best value of these columns.
 - **Blocks:** mdview shows the blocks of pageview (`~/tools/viewers/pageview/SYNTAX.md`): callouts, stat cards, columns, tabs, toggles, figures, code with **Copy**, and tables and charts that read a CSV, TSV or JSON file (`::: {.table src="runs.csv"}`, `::: {.chart src="runs.csv" …}`). A data file must be next to the document or below its folder, or in a folder that you passed to mdview. The words of a block stay the words of the file, so comments, suggested changes and block editing work in blocks too. Widgets show as code. The sample `samples/blocks.md` shows all of them.
+- **Colors:** each file has its own dark palette, with one hue (36 hues) and one lightness step (3 steps). The hash of the path picks it (`kit.palette`), so the color of a file stays, and pageview gives the file the same color. To tune the colors of one file, use the sliders **Hue**, **Lightness** and **Vividness** in the **Aa** menu. The page changes while you drag. mdview keeps the tuned colors of each file in the browser (`localStorage`). **Automatic color** removes them. pageview does not use the tuned colors.
 - **Fonts:** **Aa** in the header chooses the font of the text (Sans, Serif or Mono) and of the headings (Serif, or as the text). It also chooses the font of the interface (Sans or Mono) and the size of the text. The default is the look of pageview: sans text, serif headings and a sans interface. The choice is for all files, and the browser keeps it. Each file keeps its own color.
 - **Hide comments:** **Comments** in the header (or ⌘/Ctrl+D, or ⌘/Ctrl+\\) hides the sidebar for plain reading;
   clicking a highlight brings it back. The choice is remembered.
@@ -86,6 +88,18 @@ If port 8765 is taken, set `MDVIEW_PORT`.
   number marks open comments in a section's own text. Hide it with **«** at its top, **Contents**
   in the header, ⌘/Ctrl+E or ⌘/Ctrl+Shift+\\; bring it back with the **☰** tab at the left edge (or the same
   button or keys). The choice is remembered. It's hidden on narrow windows.
+- **Tab view:** **Tabs** at the top of the contents (or ⌘/Ctrl+Shift+E) shows one top-level section at a time.
+  The contents list is then the list of the tabs. A click on an entry shows its tab, and the entries of the shown tab
+  get a background. A lone top heading (the usual `#` title) is not a tab: the tabs are the sections below it, and its
+  entry in the contents is a label, not a link. The text before the first tab heading is in the first tab.
+  A very long section (about 8000 characters, or less with figures, tables and charts) with two or more headings at
+  the next level (`###` under `##`) becomes sub-tabs: one for each of these parts. Each sub-tab shows the heading of
+  the section on top. The text before the first part is in the first sub-tab. The rule applies again at each level:
+  a very long `###` part with two or more `####` headings becomes sub-tabs too, under the `##` and the `###`. The title,
+  the footnotes, and the
+  buttons for the previous and the next tab are on every tab. A click on a comment, or on a link to a heading, shows its
+  tab. mdview keeps the choice for each file. Print shows all the tabs. The search of the browser (⌘/Ctrl+F) finds
+  only the text of the shown tab.
 - **Fold sections:** click the ▾ in the margin beside a heading to hide its section, subsections
   included (Alt-click folds or unfolds its subsections too). A folded heading shows how many
   comments it hides. **Fold all** in the header leaves only the outline. Clicking a comment in the
@@ -196,6 +210,17 @@ pandoc report.docx -t commonmark_x --extract-media=media -o report.md
 - Displayed maths wider than the text column scrolls sideways. `mdview FILE --check-math`
   (needs pdflatex) lists formulas wider than 28 em, the safe width, and ones that don't typeset.
 - The server only accepts connections from this computer (127.0.0.1).
+
+## Glossary tips
+
+A project can define its codes and acronyms in a file `GLOSSARY.md` (for example `A1`, `E0a`, `CI`). mdview uses the nearest `GLOSSARY.md` in the folder of the document or in a parent folder, up to the root of the git repository.
+
+- Each code of the glossary in the text gets a dotted underline. When the pointer is on it, a tip shows its name, its definition and its source.
+- A click on a code opens its entry in `GLOSSARY.md`.
+- Code blocks, maths and links have no tips. `GLOSSARY.md` itself has no tips.
+- mdview uses the glossary only if it may open the file: pass the folder of the project to `mdview`, or link to `GLOSSARY.md` from the document.
+
+The format: Markdown tables with the columns Code, Name, Definition and Source. The first cell of a row is a code, with an optional anchor `[]{#code-ID}` for the link. A range such as `D1–D17` defines all the codes `D<n>`. The code is in `viewkit/glossarykit.py` and `viewkit/web/glossary.js`.
 
 ## Security
 

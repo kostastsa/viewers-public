@@ -78,6 +78,7 @@ try:
     import improvekit
     import artkit
     import datakit
+    import glossarykit
     import serverkit
 except ImportError:
     sys.exit(f"mdview: the folder viewkit is missing. It must be next to mdview, at {HERE.parent / 'viewkit'}.")
@@ -894,7 +895,7 @@ class Handler(BaseHTTPRequestHandler):
         return host.lower() in serverkit.local_hosts("mdview")
 
     def cookie_name(self):
-        return f"mdview{self.server.server_address[1]}"  # cookies ignore ports, so name it per port
+        return serverkit.cookie_name("mdview", self.headers.get("Host"), self.server.server_address[1])
 
     def authorized(self):
         """The request carries the access key, as the cookie set when the link was opened."""
@@ -912,6 +913,8 @@ class Handler(BaseHTTPRequestHandler):
                               f"<p style='font:15px system-ui,sans-serif;margin:32px'>{msg}</p>", csp=CSP_INDEX)
 
     def send(self, code, body, ctype="text/html; charset=utf-8", extra=None, csp=CSP_NONE):
+        if ctype.startswith("text/html"):  # a tab icon address for each document (serverkit.icon_html)
+            body = serverkit.icon_html(body, self.path)
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -1025,6 +1028,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(400, {"error": str(e)})
             except (OSError, ValueError) as e:
                 return self.send_json(500, {"error": f"Cannot read {src}: {e}"})
+
+        if url.path == "/api/glossary":  # the hover tips: the nearest GLOSSARY.md (viewkit/glossarykit.py)
+            p, rel, err = self.md_path(q)
+            if err:
+                return self.send_json(err[0], {"error": err[1]})
+            g = glossarykit.find(p.parent, app.root)
+            if not g or g == p or not app.can_open(g):  # the same rule as a link: no tips from a file mdview may not open
+                return self.send_json(200, {"file": None, "entries": []})
+            return self.send_json(200, {"file": app.rel(g), "entries": glossarykit.read(g)})
 
         if url.path == "/api/version":
             p, rel, err = self.md_path(q)
@@ -1300,7 +1312,7 @@ def open_target(target, port, open_browser):
         sys.exit(f"mdview: the server's access key is missing. Restart it: mdview --restart")
     grant(port, token, p)
     # mdview.localhost: its own host name, so Safari shows the mdview tab icon (see serverkit.app_host)
-    url = f"http://{serverkit.app_host('mdview')}:{port}/" + (f"view?f={quote(rel)}" if p.is_file() else f"?d={quote(rel)}")
+    url = f"http://{serverkit.app_host('mdview')}:{serverkit.link_port(port, open_browser)}/" + (f"view?f={quote(rel)}" if p.is_file() else f"?d={quote(rel)}")
     url += "&t=" + token
     print(url)
     if open_browser:
@@ -1422,7 +1434,7 @@ def main():
         epilog=f"One shared server runs in the background on port {PORT} and can open any file under {ROOT}. "
                f"Its log is {LOG}.")
     ap.add_argument("target", nargs="*", help="the .md files or folders to open, each in its own browser tab (default: current folder)")
-    ap.add_argument("--no-open", action="store_true", help="print the URL without opening a browser")
+    ap.add_argument("--no-open", action="store_true", help="print the URL without opening a browser (on a server with an SSH tunnel, with the port of the tunnel: see link_port in viewkit/serverkit.py)")
     ap.add_argument("--list", action="store_true", help="print the comment threads in the file and exit")
     ap.add_argument("--json", action="store_true", help="with --list, print JSON")
     ap.add_argument("--check-math", action="store_true",

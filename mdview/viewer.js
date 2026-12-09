@@ -1,22 +1,20 @@
 const $ = id => document.getElementById(id);
 const FILE = new URLSearchParams(location.search).get('f') || '';
 
-// Vivid dark palettes: one hue each, with saturated accents and backgrounds tinted by the same hue.
-// One is picked per file (hash of its path), so each document keeps its own color cue.
-const HUES = [0, 12, 24, 36, 48, 62, 80, 100, 125, 150, 165, 180, 192, 205, 218, 230, 245, 258, 270, 285, 300, 315, 330, 345];
-const PALETTES = HUES.map(h => {
-  const c = (s, l) => `hsl(${h} ${s}% ${l}%)`;
-  return {bg:c(10, 10), panel:c(0, 15), border:c(50, 30), code:c(46, 9.5), claude:c(40, 18),
-          fg:c(25, 91), muted:c(18, 66), accent:c(90, 68), hl:c(48, 40), hl2:c(55, 42)};
-});
-(() => {
-  let h = 0;
-  for (const c of FILE) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const pal = PALETTES[h % PALETTES.length];
+// The vivid dark palette of the file (kit.palette): one hue and one lightness step, picked by the hash of the path.
+// The color sliders of the Aa menu tune it for this file only: hue, lightness and vividness, kept in localStorage.
+const COLOR_KEY = 'mdview.colors';
+const colorTunes = (() => { try { return JSON.parse(localStorage.getItem(COLOR_KEY) || '{}') || {}; } catch { return {}; } })();
+function applyColors() {
+  const pal = kit.palette(FILE, colorTunes[FILE]);
   for (const k in pal) document.documentElement.style.setProperty('--' + k, pal[k]);
-})();
+}
+function saveColors() {
+  try { localStorage.setItem(COLOR_KEY, JSON.stringify(colorTunes)); } catch { /* not kept */ }
+}
+applyColors();
 // The fonts of the page (the Aa button in the header). The default is the look of pageview: sans text, serif headings,
-// and a sans interface. The choice is the same for all files (localStorage), and the color of each file stays.
+// and a sans interface. The choice is the same for all files (localStorage). The color sliders are for one file.
 const FONT_KEY = 'mdview.fonts';
 const FONT_DEFAULT = {text: 'sans', head: 'serif', ui: 'sans', step: 0};
 let fonts = (() => { try { return {...FONT_DEFAULT, ...JSON.parse(localStorage.getItem(FONT_KEY) || '{}')}; } catch { return {...FONT_DEFAULT}; } })();
@@ -57,8 +55,33 @@ function fontMenu() {
   reset.type = 'button'; reset.className = 'link'; reset.textContent = 'Default (as pageview)';
   reset.onclick = () => { fonts = {...FONT_DEFAULT}; saveFonts(); fontMenu(); fontMenu(); };
   const note = document.createElement('span'); note.className = 'note';
-  note.append('For all files. The color of each file stays. ', reset);
+  note.append('The fonts are for all files. ', reset);
   menu.append(note);
+  // The colors: a slider changes the page while you drag (one change for each frame), and the value is kept at the end.
+  const tune = {...kit.paletteTune(FILE), ...colorTunes[FILE]};
+  let frame = 0;
+  const slider = (key, label, min, max, stepv, title) => {
+    const x = Object.assign(document.createElement('input'), {type: 'range', min, max, step: stepv, value: tune[key], title});
+    x.className = 'tune'; x.dataset.key = key;
+    const mark = () => x.style.setProperty('--tune-hue', tune.hue);  // the thumb of the hue slider shows the hue
+    mark();
+    x.oninput = () => {
+      tune[key] = +x.value; colorTunes[FILE] = {...tune};
+      mark();
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; applyColors(); });
+    };
+    x.onchange = saveColors;
+    row(label, x);
+  };
+  slider('hue', 'Hue', 0, 360, 1, 'The hue of the palette');
+  slider('light', 'Lightness', -4, 12, 0.5, 'The lightness of the backgrounds');
+  slider('vivid', 'Vividness', 0, 1.6, 0.05, 'The saturation of the tint and of the accent');
+  const creset = document.createElement('button');
+  creset.type = 'button'; creset.className = 'link'; creset.textContent = 'Automatic color';
+  creset.onclick = () => { delete colorTunes[FILE]; applyColors(); saveColors(); fontMenu(); fontMenu(); };
+  const cnote = document.createElement('span'); cnote.className = 'note';
+  cnote.append('The colors are for this file only. ', creset);
+  menu.append(cnote);
   const r = b.getBoundingClientRect();
   menu.hidden = false;
   menu.style.top = r.bottom + 6 + 'px';
@@ -177,6 +200,22 @@ function apply(d) {
   typesetMath();
   scrollTo(0, y);
   tocState();
+  loadGlossary();
+}
+
+// ------------------------------------------------------------ glossary tips (viewkit/web/glossary.js)
+// The codes of the project glossary (the nearest GLOSSARY.md that mdview may open) show their definition on hover.
+// A click on a code opens its entry in GLOSSARY.md. The tips do not change the DOM of the document.
+let gloss = null, glossKey = '';
+async function loadGlossary() {
+  let d = null;
+  try { const r = await fetch('/api/glossary?f=' + encodeURIComponent(FILE)); d = r.ok ? await r.json() : null; } catch {}
+  const key = d && d.file ? d.file + '\n' + JSON.stringify(d.entries) : '';
+  if (key === glossKey) return;
+  glossKey = key;
+  if (gloss) { gloss.stop(); gloss = null; }
+  if (key && window.Glossary)
+    gloss = Glossary.attach(docEl, d.entries, {href: e => '/view?f=' + encodeURIComponent(d.file) + (e.anchor ? '#' + encodeURIComponent(e.anchor) : '')});
 }
 
 function renderDoc() {
@@ -201,6 +240,8 @@ function renderDoc() {
   paintFolds();
   paintDeletes();
   buildIndex();
+  docEl.append(pager);
+  tabs.split();
   buildToc();
 }
 
@@ -957,7 +998,7 @@ function applyFolds() {
   let owner = null, counts = new Map();
   for (const e of docEl.children) {
     const l = levelOf(e);
-    if ((l && l <= fold) || e.matches('section.footnotes')) fold = 0;
+    if ((l && l <= fold) || e.matches('section.footnotes, #tabPager')) fold = 0;
     e.classList.toggle('folded-away', fold > 0);
     if (fold) {  // count the comments hidden under the folded heading
       e.querySelectorAll('mark.c:not(.highlight), button.pin').forEach(m => counts.get(owner).add(m.dataset.t));
@@ -1000,6 +1041,7 @@ function toggleFold(h, deep) {
 
 // Unfold whatever hides `node`, e.g. before scrolling to a comment.
 function reveal(node) {
+  tabs.reveal(node);
   let e = node;
   while (e && e.parentElement !== docEl) e = e.parentElement;
   if (!e || !e.classList.contains('folded-away')) return;
@@ -1053,13 +1095,34 @@ function buildToc() {
     if (ids.size) { const n = el('span', 'n', String(ids.size)); n.title = `${ids.size} open comment${ids.size > 1 ? 's' : ''}`; a.append(n); }
     a.onclick = e => {
       e.preventDefault();
+      if (a.classList.contains('title')) return;
       reveal(h);
-      h.scrollIntoView({block: 'start'});
+      if (tabs.on && tabs.tabs.some(t => t.head === h)) scrollTo(0, 0);  // a tab starts at the top
+      else h.scrollIntoView({block: 'start'});
       history.replaceState(null, '', '#' + h.id);
     };
     tocLinks.set(h.id, a);
     list.append(a);
   }
+  markTabs();
+}
+
+// ------------------------------------------------------------ tab view (kit.tabView)
+// One top-level section at a time (a very long section: one part at a time, kit.tabView long). The contents list is the list of the tabs: the entries of the shown tab get a
+// background. A lone # title is not a tab: its entry is a label, and the text below it goes into the first tab. Tabs (in the contents) or ⌘/Ctrl+Shift+E turns the view on and off, and mdview keeps the choice for each
+// file. The title, the footnotes and the Previous and Next buttons are on every tab.
+const pager = el('div', 'kitTabPager');
+pager.id = 'tabPager';
+const tabs = kit.tabView({
+  doc: docEl, level: levelOf, pager, button: $('tabsBtn'), key: 'mdview.tabs:' + FILE,
+  keep: e => e === pager || e.classList.contains('doc-title') || e.matches('section.footnotes'),
+  onChange: () => markTabs(),
+});
+function markTabs() {
+  const t = tabs.live() ? tabs.tabs[tabs.current] : null, list = $('tocList');
+  for (const [id, a] of tocLinks) a.classList.toggle('tabon', !!t && (t.head?.id === id || t.blocks.some(b => b.id === id)));
+  // The lone # title is on every tab and has no tab of its own: its entry is a label, not a link.
+  for (const [id, a] of tocLinks) a.classList.toggle('title', !!t && tabs.lone?.id === id);
   tocState();
 }
 
@@ -1070,7 +1133,7 @@ function tocState() {
   for (const h of headings()) {
     const away = h.classList.contains('folded-away');
     tocLinks.get(h.id)?.classList.toggle('away', away);
-    if (!away && h.getBoundingClientRect().top <= 90) cur = h;
+    if (!away && !h.classList.contains('kit-tabaway') && !tocLinks.get(h.id)?.classList.contains('title') && h.getBoundingClientRect().top <= 90) cur = h;
   }
   for (const [id, a] of tocLinks) a.classList.toggle('active', !!cur && id === cur.id);
   const a = cur && tocLinks.get(cur.id), nav = $('toc');

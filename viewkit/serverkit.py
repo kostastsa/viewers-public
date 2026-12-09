@@ -4,6 +4,7 @@ One `Daemon` per app. It keeps the access key and the grants file in the state f
 starts it in the background, stops it, and runs it in the foreground: the server restarts itself when the app or the
 kit changes. It holds no policy about who may read what. Each app keeps its own handler, grants and trust rules.
 """
+import hashlib
 import json
 import os
 import re
@@ -17,13 +18,15 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 KIT_DIR = Path(__file__).resolve().parent
 
 
 KIT_ASSETS = {"kit.js": "text/javascript; charset=utf-8", "kit.css": "text/css; charset=utf-8",
               "components.js": "text/javascript; charset=utf-8", "components.css": "text/css; charset=utf-8",
-              "pdfpages.js": "text/javascript; charset=utf-8", "pdfpages.css": "text/css; charset=utf-8"}  # the files of web/ that a page may load
+              "pdfpages.js": "text/javascript; charset=utf-8", "pdfpages.css": "text/css; charset=utf-8",
+              "glossary.js": "text/javascript; charset=utf-8"}  # the files of web/ that a page may load
 # web/vendor/: libraries that the apps share (MathJax, PDF.js with its cmaps and fonts). A page may load these types from it.
 VENDOR_TYPES = {".js": "text/javascript; charset=utf-8", ".woff": "font/woff", ".woff2": "font/woff2",
                 ".mjs": "text/javascript; charset=utf-8", ".bcmap": "application/octet-stream",
@@ -48,9 +51,29 @@ def kit_asset(name):
             return p.read_bytes(), "image/png"
         if name not in KIT_ASSETS:
             return None
-        return (KIT_DIR / "web" / name).read_bytes(), KIT_ASSETS[name]
+        body = (KIT_DIR / "web" / name).read_bytes()
+        if name == "kit.js":
+            body = palette_default_js() + body
+        return body, KIT_ASSETS[name]
     except OSError:
         return None
+
+
+def palette_default_js():
+    """The palette default of this computer, as the first line of kit.js: window.KIT_PALETTE = {...}. The file is
+    ~/.config/viewkit/palette.json (VIEWKIT_PALETTE_FILE), for example {"light": -4, "vivid": 1.6}. Only the numbers
+    of hue, light and vivid go to the page. kit.paletteTune uses them in place of the values from the path, and the
+    sliders of a file still change them. No file, or a bad file, gives an empty line."""
+    f = os.environ.get("VIEWKIT_PALETTE_FILE") or str(Path.home() / ".config" / "viewkit" / "palette.json")
+    try:
+        d = json.loads(Path(f).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return b""
+    if not isinstance(d, dict):
+        return b""
+    t = {k: d[k] for k in ("hue", "light", "vivid")
+         if isinstance(d.get(k), (int, float)) and not isinstance(d[k], bool)}
+    return ("window.KIT_PALETTE = %s;\n" % json.dumps(t)).encode() if t else b""
 
 
 def tab_icon(path, icon):
@@ -67,10 +90,60 @@ def tab_icon(path, icon):
     return kit_asset(name) or ()
 
 
+ICON_START = secrets.token_hex(3)  # new at each server start
+ICON_LINK = re.compile(r'(href="/kit/icons/[a-z]+\.png)\?v=2"')
+
+
+def icon_html(body, request_path):
+    """BODY (a page) with a tab icon address of its own for the page of REQUEST_PATH: in the static link
+    href="/kit/icons/APP.png?v=2", ?v=2 becomes ?v=START-KEY. START changes at each server start, and KEY comes
+    from the route and its f or d value (the document or the folder). Safari rejects an icon address after one
+    stopped load (a reload, a closed tab or a restored tab during the load). It then shows a letter in place of the
+    icon in all the pages with that address, also after a restart of Safari (ERRORS.md E22). With one address for
+    each document, a stopped load affects one document, and only until the server starts again."""
+    if not isinstance(body, str) or "/kit/icons/" not in body:
+        return body
+    u = urlparse(request_path or "")
+    q = parse_qs(u.query)
+    key = u.path + "\0" + (q.get("f") or q.get("d") or [""])[0]
+    v = f"{ICON_START}-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:8]}"
+    return ICON_LINK.sub(lambda m: f'{m.group(1)}?v={v}"', body)
+
+
 def app_host(name):
     """The host name in the links of an app on this computer: NAME.localhost. macOS and the browsers send it to
     127.0.0.1. Each app has its own name, so Safari, which keeps one tab icon for each host name, shows the icon of the app."""
     return f"{name}.localhost"
+
+
+def tunnel_prefix():
+    """The digit that the SSH tunnel to this computer puts before the port, or "". You read the viewers of another
+    computer (a server) through a tunnel from port PREFIX+PORT on your own computer to PORT on the server. Set it on
+    the server in VIEWKIT_LINK_PREFIX, or in ~/.config/viewkit/link-prefix (one digit). "0" or "" turns it off."""
+    v = os.environ.get("VIEWKIT_LINK_PREFIX")
+    if v is None:
+        try:
+            v = (Path.home() / ".config" / "viewkit" / "link-prefix").read_text(encoding="utf-8")
+        except OSError:
+            v = ""
+    v = v.strip()
+    return v if len(v) == 1 and v in "123456" else ""
+
+
+def link_port(port, open_browser, local=True):
+    """The port in the link that the command prints. With --no-open (OPEN_BROWSER false), on a computer with a
+    tunnel prefix, it is the port on your own computer: PREFIX+PORT (for example 18767). The browser of this computer
+    and a network address (LOCAL false) use PORT."""
+    pre = "" if open_browser or not local else tunnel_prefix()
+    return int(pre + str(port)) if pre and int(pre + str(port)) <= 65535 else port
+
+
+def cookie_name(app, host, server_port):
+    """The name of the cookie with the access key: APP and the port of the Host header (the port in the browser,
+    which is PREFIX+PORT through a tunnel), else the port of the server. Cookies ignore ports, so each port needs
+    its own name. Else the tab of a local server and the tab of a server through a tunnel overwrite each other's key."""
+    p = (host or "").rpartition(":")[2]
+    return f"{app}{p if p.isdigit() else server_port}"
 
 
 def local_hosts(name):
@@ -126,6 +199,10 @@ class Net:
         if names:
             return names[0]
         return app_host(self.name) if self.local() else self.bind()
+
+    def link_port(self, port, open_browser):
+        """The port in the links that the command prints (see link_port). A network name or address uses PORT."""
+        return link_port(port, open_browser, self.local() and not self.names())
 
     def hosts(self):
         """The Host header values that are accepted. This is the check against DNS rebinding, so it is a short list."""

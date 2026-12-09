@@ -81,13 +81,16 @@ or a `.py` file of `viewkit` changes. Its log is `~/.cache/pyview/server.log`.
 - **Edit:** double-click a cell, or select it and press Enter. Shift+Enter saves and runs.
   ⌘/Ctrl+Enter runs and stays. **Esc saves and leaves the editor without running** (the cell then shows
   *edited since run*). The **Discard** button throws the changes away. Ctrl+Shift+- splits the cell at the cursor.
+  The editor of a code cell shows the code in the same colors as the view, because the two use the same tokenizer.
 - **Cells:** the `+ Code` and `+ Markdown` buttons between cells add a cell. The 🗑 button deletes a cell. The ⋯ menu of a cell
   moves it or changes its type. Every file change can be undone with **Undo**.
 - **Hide the code:** select a code cell and press `h`, or use **Hide the code** in the ⋯ menu. The cell then shows its title and
   its output, but not its code. The head of the cell shows **code hidden**: click it, or press `h` again, to show the code.
   Enter still opens the editor. The cell runs as before.
+- **Hide code** (header button, or Shift+H): hides the code of all the code cells. The titles, the outputs and the markdown
+  stay. Only the view changes: the file does not change. The button then reads **Show code**. The viewer keeps the choice.
 - **Keys** (when no editor is open): ↑ ↓ select, Enter edit, Shift+Enter run and go on, `a` add above,
-  `b` add below, `m` markdown, `y` code, `h` hide or show the code.
+  `b` add below, `m` markdown, `y` code, `h` hide or show the code, Shift+H hide or show the code of all the cells.
 - **Markdown cells** support headings, lists, tables, code, and maths (`$x^2$`, `$$ … $$`).
 - **Comment:** the **+** next to a code line, the 💬 button of a cell, or **+ comment** for the whole file.
   Reply, Edit, Delete and Resolve are in the sidebar. Resolve removes the lines and keeps the code.

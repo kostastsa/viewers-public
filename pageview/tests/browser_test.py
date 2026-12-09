@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+os.environ["VIEWKIT_LINK_PREFIX"] = "0"  # the printed links keep the port of the server (serverkit.link_port)
 
 HERE = Path(__file__).resolve().parent
 PAGEVIEW = str(HERE.parent / "pageview.py")
@@ -189,8 +190,23 @@ try:
               and ts[0]["anchor"].get("line") == 14, ts)  # the line of the words
         check("the words are highlighted", pg.evaluate("() => CSS.highlights.get('pv-active').size + CSS.highlights.get('pv-mark').size") == 1)
 
+        # --- a selected cell: a second click, Esc, or a click out of the cells clears it (pageview#42)
+        LION = T1 + " td[data-row='Lion'][data-col='acc']"
+        hidden = lambda: pg.evaluate("() => getComputedStyle(document.getElementById('cbtn')).display === 'none'")
+        pg.locator(LION).click()
+        check("a click on a cell selects it", pg.locator(T1 + " td.sel").count() == 1 and not hidden())
+        pg.locator(LION).click()
+        check("a second click on the cell clears the selection and the comment button",
+              pg.locator("td.sel").count() == 0 and hidden())
+        pg.locator(LION).click()
+        pg.keyboard.press("Escape")
+        check("Esc clears the selected cell", pg.locator("td.sel").count() == 0 and hidden())
+        pg.locator(LION).click()
+        pg.locator(T1 + " th").first.click()  # a sort: the table draws again, and the selection must not come back
+        check("a click out of the cells clears the selected cell", pg.locator("td.sel").count() == 0 and hidden())
+
         # --- a comment on a table cell
-        pg.locator(T1 + " td[data-row='Lion'][data-col='acc']").click()
+        pg.locator(LION).click()
         pg.wait_for_selector("#cbtn", state="visible", timeout=3000)
         check("a click on a cell offers a cell comment, and tells the chat", "cell" in pg.locator("#cbtn").inner_text()
               and "Lion" in pg.locator("#chatCtx").inner_text())
@@ -313,6 +329,94 @@ try:
 
         check("no errors in the console (page)", not errs, errs)
 
+        # --- the tab view (kit.tabView): one section at a time, and the front matter `tabs: true`
+        tabsdoc = page.parent / "tabs.md"
+        tabsdoc.write_text("""---
+title: Tab test
+tabs: true
+---
+
+The intro text comes before the sections.
+
+## Alpha
+
+The alpha text.
+
+### Alpha sub
+
+The alpha sub text.
+
+## Beta
+
+The beta words have a comment.
+
+::: {.table src="runs.csv"}
+:::
+
+## Gamma
+
+The gamma text.
+""")
+        cli("add", str(tabsdoc), "On beta", "--quote", "beta words")
+        pg.goto(cli(str(tabsdoc), "--no-open").stdout.strip())
+        pg.wait_for_selector("#doc h2", state="attached", timeout=15000)
+        pg.wait_for_timeout(400)
+        SHOWN = """() => [...document.getElementById('doc').children].filter(e => e.offsetParent !== null && e.id !== 'tabPager')
+          .map(e => e.textContent.replace(/\\s+/g, ' ').trim()).join(' | ')"""
+        shown = pg.evaluate(SHOWN)
+        check("tabs: true starts the page in the tab view: the intro text is in the first tab",
+              "intro text" in shown and "alpha text" in shown and "beta" not in shown and "Tab test" in shown, shown)
+        check("no entry Start in the contents", pg.locator("#toc a.start").count() == 0)
+        check("Tabs shows in the contents, pressed", pg.get_attribute("#tabsBtn", "aria-pressed") == "true")
+        pg.locator("#toc a", has_text="Beta").click()
+        pg.wait_for_timeout(300)
+        shown = pg.evaluate(SHOWN)
+        check("a click on an entry shows its tab", "beta words" in shown and "intro" not in shown and "gamma" not in shown, shown)
+        check("the entry of the shown tab gets a background",
+              [a.strip() for a in pg.locator("#toc a.tabon").all_inner_texts()] == ["Beta"])
+        check("a table in a hidden tab draws its rows when its tab shows",
+              pg.locator('#doc .pv-table[data-table="runs.csv"] tbody tr').count() >= 6)
+        pager = pg.inner_text("#tabPager")
+        check("the pager has the previous and the next tab", "← Alpha" in pager and "Gamma →" in pager, pager)
+        pg.locator("#tabPager .next").click()
+        pg.wait_for_timeout(200)
+        check("Next shows the next tab", "gamma text" in pg.evaluate(SHOWN))
+        if pg.locator("#side").is_hidden():
+            pg.locator("#sideBtn").click()
+        pg.locator(".thread q").first.click()
+        pg.wait_for_timeout(300)
+        check("a click on a comment shows the tab of its words", "beta words" in pg.evaluate(SHOWN), pg.evaluate(SHOWN))
+        pg.locator("#toc a", has_text="Alpha sub").click()
+        pg.wait_for_timeout(200)
+        shown = pg.evaluate(SHOWN)
+        check("an entry of a subsection shows the tab of its section", "alpha sub text" in shown and "beta" not in shown, shown)
+        pg.keyboard.press(f"{MOD}+Shift+E")
+        pg.wait_for_timeout(200)
+        check("⌘/Ctrl+Shift+E turns the tab view off", pg.locator(".kit-tabaway").count() == 0
+              and not pg.locator("#tabPager").is_visible())
+        pg.reload()
+        pg.wait_for_selector("#doc h2", state="attached", timeout=15000)
+        pg.wait_for_timeout(400)
+        check("the choice of the user stays after a reload, over tabs: true", pg.locator(".kit-tabaway").count() == 0)
+        # sub-tabs: a very long ## tab with ### headings shows one ### part at a time, under its ## heading
+        fill = " ".join(["Filler words make this part long."] * 100)
+        longdoc = page.parent / "longtabs.md"
+        longdoc.write_text(f"---\ntitle: Long tabs\ntabs: true\n---\n\n## Short\n\nThe short text.\n\n## Big\n\n"
+                           f"The big intro.\n\n### Part one\n\nThe part one text. {fill}\n\n### Part two\n\n"
+                           f"The part two text. {fill}\n\n### Part three\n\nThe part three text. {fill}\n")
+        pg.goto(cli(str(longdoc), "--no-open").stdout.strip())
+        pg.wait_for_selector("#doc h2", state="attached", timeout=15000)
+        pg.wait_for_timeout(400)
+        pg.locator("#toc a", has_text="Part two").click()
+        pg.wait_for_timeout(300)
+        shown = pg.evaluate(SHOWN).replace("Source", "")  # the Source button of each block
+        check("a long ## tab becomes sub-tabs: the ## heading on top, then one ### part",
+              "Big | Part two" in shown and "part two text" in shown and "part one text" not in shown
+              and "big intro" not in shown and "part three text" not in shown, shown[:200])
+        check("the pager goes through the ### parts", "← Big" in pg.inner_text("#tabPager")
+              and "Part three →" in pg.inner_text("#tabPager"), pg.inner_text("#tabPager"))
+        check("no errors in the console (tab view)", not errs, errs)
+
         # --- a data file alone: the grid
         gurl = cli(str(grid), "--no-open").stdout.strip()
         pg.goto(gurl)
@@ -337,6 +441,10 @@ try:
               {"table": "vision_grid.csv", "row": "Swin-T", "col": "Flowers-102"}, gs)
         pg.locator(".pv-grid button", has_text="Transpose").click()
         check("the comment mark stays on its cell after a transpose", pg.locator(".pv-grid td.cmt[data-r='Swin-T'][data-c='Flowers-102']").count() == 1)
+        GC = ".pv-grid td[data-r='Swin-T'][data-c='MNIST']"
+        pg.locator(GC).click()
+        pg.locator(GC).click()
+        check("a second click on a cell of the grid clears the selection", pg.locator(".pv-grid td.sel").count() == 0)
 
         # --- the rules of the server
         r = pg.request.get(f"{BASE}/widget?f=" + str(page.relative_to(Path.home())) + "&i=0")

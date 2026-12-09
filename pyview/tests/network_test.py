@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+os.environ["VIEWKIT_LINK_PREFIX"] = "0"  # the printed links keep the port of the server (serverkit.link_port)
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+os.environ["VIEWKIT_LINK_PREFIX"] = "0"  # the printed links keep the port of the server (serverkit.link_port)
 
 HERE = Path(__file__).resolve().parent
 TMP_ROOT = HERE / "tmp"  # git ignores it
@@ -78,6 +79,9 @@ try:
     check("an old plate with no session and no tab can go", pv.state_of(old, {}) is None)
     check("an old plate stays while a tab asks about it", pv.state_of(old, {m["id"]: now}) == "tab")
     check("a kept plate stays", pv.state_of({**old, "kept": True}, {}) == "kept")
+    pv.PREVIEW = "plateview-1"
+    check("an old plate of a preview server stays (the user opens the preview later)", pv.state_of(old, {}) == "preview")
+    pv.PREVIEW = ""
     me = {"pid": os.getpid(), "start": pv.proc_start(os.getpid())}
     check("a plate stays while its Claude session runs", pv.state_of({**old, "owner": me}, {}) == "session")
     check("a process with the same number but another start time is not the session",
@@ -101,6 +105,8 @@ try:
     out = pv.compose("<!doctype html><html><head><title>T</title></head><body>B</body></html>", "<!--HEAD-->")
     check("the head goes right after <head>", "<head><!--HEAD--><title>T</title>" in out)
     check("a fragment becomes a whole page", pv.compose("<p>B</p>", "<!--H-->").startswith("<!doctype html><html><head><!--H--></head><body><p>B</p>"))
+    check("a <header> of the plate is not its <head> (the kit goes into the head, not into the header)",
+          pv.compose("<title>T</title><div class=wrap><header><h1>A</h1></header></div>", "<!--H-->").startswith("<!doctype html><html><head><!--H--></head><body>"))
 
     # ---- Export
     m3 = pv.make_plate((data / "demo.html").read_text(), [str(data)], base=data)

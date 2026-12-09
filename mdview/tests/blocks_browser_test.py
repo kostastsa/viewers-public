@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+os.environ["VIEWKIT_LINK_PREFIX"] = "0"  # the printed links keep the port of the server (serverkit.link_port)
 
 HERE = Path(__file__).resolve().parent
 MDVIEW = str(HERE.parent / "mdview.py")
@@ -258,6 +259,39 @@ try:
         pg.locator("#fontBtn").click()
         pg.locator("#fontMenu button", has_text="Default (as pageview)").click()
         check("Default goes back to the look of pageview", pg.evaluate(font, "#doc").startswith("system-ui"))
+
+        # --- the colors (Aa): three sliders tune the palette of this file while you drag, and the tune stays
+        css = "(k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim()"
+        bg = pg.evaluate(css, "--bg")
+        drag = """([k, v, end]) => { const x = document.querySelector(`#fontMenu input.tune[data-key="${k}"]`); x.value = v;
+          x.dispatchEvent(new Event('input', {bubbles: true})); if (end) x.dispatchEvent(new Event('change', {bubbles: true})); }"""
+        check("the Aa menu has the sliders Hue, Lightness and Vividness", pg.locator("#fontMenu input.tune").count() == 3)
+        pg.evaluate(drag, ["hue", "200", False])
+        pg.wait_for_timeout(100)
+        check("a slider changes the page while you drag, before you release it",
+              pg.evaluate(css, "--accent").startswith("hsl(200 ") and pg.evaluate(css, "--accent") != accent,
+              pg.evaluate(css, "--accent"))
+        pg.evaluate(drag, ["light", "10", True])
+        pg.evaluate(drag, ["vivid", "0.5", True])
+        pg.wait_for_timeout(100)
+        check("Lightness and Vividness change the background and the accent",
+              pg.evaluate(css, "--bg") == "hsl(200 7% 23%)" and pg.evaluate(css, "--accent") == "hsl(200 45% 72%)",
+              pg.evaluate(css, "--bg") + " " + pg.evaluate(css, "--accent"))
+        check("the sliders do not close the menu", pg.locator("#fontMenu").is_visible())
+        saved = pg.evaluate("JSON.parse(localStorage.getItem('mdview.colors'))")
+        check("the tune is kept for this file only (the key is the path of the file)",
+              list(saved) == [pg.evaluate("new URLSearchParams(location.search).get('f')")], saved)
+        pg.reload()
+        pg.wait_for_selector(".mdt", timeout=20000)
+        check("the tuned colors stay after a reload", pg.evaluate(css, "--accent") == "hsl(200 45% 72%)")
+        pg.locator("#fontBtn").click()
+        check("the sliders open at the tuned values",
+              pg.locator('#fontMenu input.tune[data-key="hue"]').input_value() == "200")
+        pg.locator("#fontMenu button", has_text="Automatic color").click()
+        check("Automatic color goes back to the color of the file",
+              pg.evaluate(css, "--accent") == accent and pg.evaluate(css, "--bg") == bg
+              and pg.evaluate("JSON.parse(localStorage.getItem('mdview.colors'))") == {})
+        pg.keyboard.press("Escape")
         check("no errors in the page", not errs, errs)
         b.close()
 finally:

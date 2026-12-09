@@ -1264,7 +1264,7 @@ class Handler(BaseHTTPRequestHandler):
         return host.lower() in serverkit.local_hosts("texview")
 
     def cookie_name(self):
-        return f"texview{self.server.server_address[1]}"  # cookies ignore ports, so name it per port
+        return serverkit.cookie_name("texview", self.headers.get("Host"), self.server.server_address[1])
 
     def authorized(self):
         """The request carries the access key, as the cookie set when the link was opened."""
@@ -1282,6 +1282,8 @@ class Handler(BaseHTTPRequestHandler):
                               f"<p style='font:15px system-ui,sans-serif;margin:32px'>{msg}</p>", csp=CSP_INDEX)
 
     def send(self, code, body, ctype="text/html; charset=utf-8", extra=None, csp=CSP_NONE):
+        if ctype.startswith("text/html"):  # a tab icon address for each document (serverkit.icon_html)
+            body = serverkit.icon_html(body, self.path)
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -1669,7 +1671,7 @@ def open_target(target, port, open_browser):
     if not token:
         sys.exit("texview: the server's access key is missing. Restart it: texview --restart")
     grant(port, token, p.parent if p.is_file() else p)  # a document needs the sources in its folder
-    url = f"http://{serverkit.app_host('texview')}:{port}/" + (f"view?f={quote(rel)}" if p.is_file() else f"?d={quote(rel)}")
+    url = f"http://{serverkit.app_host('texview')}:{serverkit.link_port(port, open_browser)}/" + (f"view?f={quote(rel)}" if p.is_file() else f"?d={quote(rel)}")
     url += "&t=" + token
     print(url)
     if open_browser:
@@ -1906,7 +1908,7 @@ def main():
                f"under {ROOT}. Its log is {LOG}.")
     ap.add_argument("target", nargs="*", help="the main .tex files or folders to open, each in its own browser tab "
                                               "(default: current folder)")
-    ap.add_argument("--no-open", action="store_true", help="print the URL without opening a browser")
+    ap.add_argument("--no-open", action="store_true", help="print the URL without opening a browser (on a server with an SSH tunnel, with the port of the tunnel: see link_port in viewkit/serverkit.py)")
     ap.add_argument("--status", action="store_true", help="show whether the server is running")
     ap.add_argument("--stop", action="store_true", help="stop the server")
     ap.add_argument("--restart", action="store_true", help="restart the server")

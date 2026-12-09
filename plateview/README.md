@@ -15,7 +15,7 @@ You can comment on a plate, chat with Claude about it, and let the Oracle answer
 | File | Purpose |
 |---|---|
 | `plateview.py` | The `plateview` command and the local server. Standard library only. |
-| `shell.html`, `shell.js` | The frame around a plate: the bar (title, state, theme, Keep, Export, Delete, Undo, Comments), the sandboxed frame, the comments sidebar, the chat panel, the Oracle, and the dashboard of the notes. At `/`, the list of plates. |
+| `shell.html`, `shell.js` | The frame around a plate: the bar (title, state, theme, Aa, Keep, Export, Delete, Undo, Comments), the sandboxed frame, the comments sidebar, the chat panel, the Oracle, and the dashboard of the notes. At `/`, the list of plates. |
 | `runtime.js` | The `pv` library inside a plate, and the bridge of the comments: it tells the frame what you select, and paints the marks of the comments. |
 | `improve.json` | The settings of the self-improving loop (`viewkit/improvekit.py`): the tests, the sample plate, and the files that go with a copy of a plate. |
 | `plate.css` | The default stylesheet of a plate. A deck gets only its tokens (the colors and the fonts). |
@@ -81,6 +81,21 @@ Push ⌘/Ctrl+P in the tab of a plate (also when the plate has the focus). The t
 
 The print view holds only the files that the plate loaded, as Export does. A panel, a stat card or a figure stays on one page if it can.
 
+### The fonts of a plate (Aa)
+
+Click **Aa** in the bar to change the fonts and the sizes of the plate.
+
+| Row | What it changes |
+|---|---|
+| Titles | The font of the titles (`h1`, `h2`, `h3`, the values of the stat cards): Condensed (the default), Sans, Serif or Mono |
+| Title size | The size of the titles, in steps of 10 % |
+| Text | The font of the text: Sans (the default), Serif or Mono |
+| Text size | The size of the text, the labels and the tables, in steps of 1 px from 15 px |
+
+- A click on the size between A− and A+ gives the default size. **Default** gives the fonts and the sizes of `plate.css`.
+- The choice is the same for all plates, and it stays after a reload.
+- A plate with its own CSS keeps its own sizes. Export, the PDF and a deck keep the look of the plate (a deck has no Aa).
+
 ### Your other devices (Tailscale)
 
 ```
@@ -96,7 +111,7 @@ PLATEVIEW_BIND=tailscale PLATEVIEW_NAMES=my-mac plateview --restart
 The bar has **Comments** (⌘/Ctrl+\\), which shows the sidebar, and **Undo**, which takes back the last change to the comments.
 
 - **Comment on words:** select words in the plate. Click **💬 Comment** (or push ⌘/Ctrl+Shift+M). A comment box opens under the words. ⌘/Ctrl+Enter saves. The plate marks the words in yellow.
-- **Comment on a cell:** click a cell of a table or a grid, then **💬 Comment on cell**. The plate marks the cell with a small corner. The comment names the data file of the table, the row and the column.
+- **Comment on a cell:** click a cell of a table or a grid, then **💬 Comment on cell**. The plate marks the cell with a small corner. The comment names the data file of the table, the row and the column. To clear the selection of a cell, click the cell again, push Esc, or click in the plate out of the cells.
 - **Comment on the whole plate:** **+ Comment** in the sidebar.
 - **In the sidebar:** a click on a comment shows its words or its cell in the plate. A click on marked words in the plate selects their comment. **Reply**, **Edit**, **Delete** and **Resolve** work as in the other viewers. **Resolve all** removes all the comments. If the words of a comment are not in the plate now, the comment shows **not found**.
 - **Where they are:** in `~/.cache/plateview/plates/ID/comments.json`. They go when the plate goes. **Keep** keeps them too.
@@ -159,10 +174,12 @@ pv.seg('#metric', {options: [['mse', 'MSE'], ['lpe', 'LPE']], value: 'mse', onCh
 | `pv.seg(el, {options, value, onChange})` | Segmented buttons. `options` is `[[value, label], …]`. |
 | `pv.select(el, {options, value, onChange})` | A select. |
 | `pv.need([paths])` | Loads files now, so that Export has them. |
+| `pv.glossary(path)` | Loads a glossary (`GLOSSARY.md`) that the plate may read. The codes of the plate get hover tips, and the rubric gets a section Glossary. See "The glossary". |
 | `pv.url(path)` | A Promise of a blob URL of an image. |
 | `pv.fmt(x, dec)`, `pv.theme()`, `pv.toast(msg)` | A number as text, `light` or `dark`, a short message. |
 
 - **`el`** is an element or a CSS selector.
+- **One component in each element:** to change what an element shows, call `pv.table`, `pv.grid`, `pv.chart` or `pv.figure` again on it. Do this for example in the `onChange` of a control. The new call stops the old one: the old file no longer draws in the element when it changes, and a late answer for the old file does not draw.
 - **Options:** the options of tables, grids and charts have the names of `pageview/SYNTAX.md`, for example `cols`, `labels`, `sd`, `best`, `sort`, `dec`, `row-groups`, `color`, `height`. Write a name with a hyphen in quotes: `{'y-label': 'MSE'}`.
 - **More options:** `caption` and `title` (text), `wide` (true), and `prepare: d => d`, a function that changes the data first, for example a filter.
 - **How to read:** `howto` adds the box "How to read this table" (or "grid", or "chart") below the caption. Give HTML, or plain text where an empty line starts a new paragraph. The box is open at the start, and a click on its title closes it. For a chart that the plate draws itself, use the same markup: `<details class="pv-howto" open><summary>How to read this chart</summary><div class="howto-body">…</div></details>`.
@@ -179,6 +196,56 @@ pv.seg('#metric', {options: [['mse', 'MSE'], ['lpe', 'LPE']], value: 'mse', onCh
 | `.kpis`, `.kpi` (`.l`, `.v`, `.s`) | Stat cards |
 | `h2 .tag` (`.tag.good`, `.tag.bad`) | A small label after a title |
 | `.note`, `footer` | Small notes |
+
+- **Blocks in a row:** a block in `.row2`, `.row3`, `.cols` and `.panel` can become narrower than its content. A wide table then scrolls in its box, and it does not go over the next block. The rows of a panel stay at the top when the panel next to it is taller. In your own grid or flex layout, give the children `min-width: 0`.
+
+### The views
+
+A plate shows one view at a time, with a sidebar of the views on the left. Thus a plate with many tables and charts is not one long page.
+
+**Views of the author.** Put the panels of one topic in a `div.view`. The sidebar shows the titles under the group headings, in the order of the page:
+
+```html
+<div class="view" data-view="weights" data-title="Weights and accuracy" data-group="NOTEARS">
+  <div class="row2"><section class="panel">…</section><section class="panel">…</section></div>
+</div>
+```
+
+- `data-view` is the id of the view, `data-title` the text in the sidebar, and `data-group` the heading above it. Without `data-title`, the sidebar shows the `h2` titles of the view.
+- `pv.view(ID, fn)` calls `fn` the first time view ID opens. More calls for one view all run. Put the `pv.table`, `pv.chart` and `pv.grid` calls of a large view in it, so that the plate opens fast.
+- A link `<a href="#ID">` in the plate opens view ID.
+- The plate needs no script and no CSS for the sidebar. A plate with its own sidebar script (`nav.side`, the old way of PLATE_HOWTO.md) keeps it.
+
+**The rubric.** A view with the class `rubric` is the rubric of the plate. It gives the definitions of the abbreviations and of the other terms that a reader needs (the measures, the datasets, the settings, the units). The sidebar shows it last, below a thin line, with no group heading. Write the terms in a `<dl>`, one `<dt>` and one `<dd>` for each term, and use `h3` headings for groups of terms:
+
+```html
+<div class="view rubric" data-view="rubric" data-title="Rubric">
+  <section class="panel"><h2>Rubric</h2>
+    <h3>Measures</h3>
+    <dl><dt>SHD</dt><dd>Structural Hamming distance: …</dd></dl>
+  </section>
+</div>
+```
+
+When the rubric opens, it lists the abbreviations of the plate that no `<dt>` defines. An abbreviation is a word with 2 capitals or more (for example `SHD`, `L-BFGS`), also in the tables. It does not see a view that has not drawn yet. In a plate with automatic views, a block with the class `rubric` is the rubric.
+
+**The glossary.** A project can define its codes and acronyms in `GLOSSARY.md` (the format is in `viewkit/glossarykit.py`). Allow the file (`--allow path/GLOSSARY.md`) and call `pv.glossary('path/GLOSSARY.md')` in the plate. Then:
+
+- Each code of the glossary in the plate gets a dotted underline and a tip on hover. This includes the tables and charts that the plate draws later.
+- The rubric gets a section "Glossary" with the glossary terms that the plate uses. A `<dt>` of the author wins: the section does not repeat a term that the rubric defines.
+- The list of the abbreviations that the rubric does not define counts the glossary terms as defined.
+- The plate follows a change of the file, and an export keeps the glossary.
+
+**Automatic views.** A plate with no `div.view` and 3 sections or more gets views too, with no change. A section starts at each block of the plate column that is an `h2` or holds an `h2` (a `.panel`, or a `.row2` with panels). The blocks after it, up to the next section, go with it. The sidebar shows the `h2` titles without their `.tag`, with no group headings.
+
+**For all views:**
+
+- The blocks above the first view (the header, the controls of the whole plate) and the `footer` stay on all views. Put the stat cards at the top of the first view (Summary), so that they do not take space on the other views.
+- The sidebar stays at the top of the window when the page scrolls. ↑ and ↓ in the sidebar open the view before or after. In a frame narrower than 900 px, the views are a row of buttons above the view.
+- The open view stays open when the plate loads again (`plateview update`, a change from the chat).
+- A click on a comment in the comments sidebar opens the view of the comment. The sidebar of the views takes no words for a comment.
+- In print and in the PDF, all the views show, one after the other, with no sidebar.
+- `<body data-tabs="off">` turns the views off. `<body data-tabs="on">` makes automatic views also for 2 sections. A deck has no views.
 
 ## Decks
 

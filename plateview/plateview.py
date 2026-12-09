@@ -88,6 +88,7 @@ sys.path.insert(0, str(KIT))  # the code that the viewers share
 try:
     import claudekit
     import datakit
+    import glossarykit
     import improvekit
     import serverkit
 except ImportError:
@@ -217,10 +218,12 @@ def the_owner():
 
 
 def state_of(meta, seen, now=None):
-    """Why a plate stays: kept, session, tab, new; or None: it can go."""
+    """Why a plate stays: kept, preview, session, tab, new; or None: it can go."""
     now = now or time.time()
     if meta.get("kept"):
         return "kept"
+    if PREVIEW:  # the preview of a proposal: the user opens it later, maybe after GRACE (ERRORS.md E24)
+        return "preview"
     if owner_alive(meta.get("owner")):
         return "session"
     last = max(seen.get(meta["id"], 0), meta.get("seen", 0))
@@ -433,8 +436,11 @@ def read_json(p):
 
 
 def used_file(meta, key):
-    """The file of a "used" entry: a path, or "json:" and a path."""
-    return plate_file(meta, key[5:] if key.startswith("json:") else key)
+    """The file of a "used" entry: a path, or "json:" or "glossary:" and a path."""
+    for pre in ("json:", "glossary:"):
+        if key.startswith(pre):
+            return plate_file(meta, key[len(pre):])
+    return plate_file(meta, key)
 
 
 def file_state(p):
@@ -634,7 +640,7 @@ def plate_head(export=False, bundle="", deck=False):
     script `bundle`) first, so the pv library finds the data when it starts. A deck gets only the tokens of plate.css
     (its own stylesheet gives the look), and the deck runtime (deck.css, deck.js)."""
     files = [KIT / "web" / "components.css", HERE / "plate.css", KIT / "web" / "components.js", HERE / "runtime.js",
-             HERE / "deck.css", HERE / "deck.js"]
+             HERE / "deck.css", HERE / "deck.js", KIT / "web" / "glossary.js"]
     key = (deck, *(file_state(f) for f in files))
     meta = f'<meta http-equiv="Content-Security-Policy" content="{CSP_EXPORT}">' if export else ""
     first = f'<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{meta}{bundle}'
@@ -653,7 +659,8 @@ def plate_head(export=False, bundle="", deck=False):
     if deck:
         plate_css = plate_css.split(TOKENS_END)[0] + "\n" + files[4].read_text(encoding="utf-8")
     css = "\n".join(fonts) + "\n" + files[0].read_text(encoding="utf-8") + "\n" + plate_css
-    js = files[2].read_text(encoding="utf-8") + "\n" + files[3].read_text(encoding="utf-8")
+    js = (files[2].read_text(encoding="utf-8") + "\n" + files[6].read_text(encoding="utf-8") + "\n"
+          + files[3].read_text(encoding="utf-8"))
     if deck:
         js += "\n" + files[5].read_text(encoding="utf-8")
     js = js.replace("</script", "<\\/script")
@@ -666,10 +673,11 @@ def plate_head(export=False, bundle="", deck=False):
 
 def compose(text, head):
     """The HTML of a plate with `head` in it: after <head>, or before everything if the plate has no <head>."""
-    m = re.search(r"<head[^>]*>", text, re.I)
+    # (?=[\s>]): <head> or <head ...>, not <header> (else the head went into the <header> of the plate, in its body)
+    m = re.search(r"<head(?=[\s>])[^>]*>", text, re.I)
     if m:
         return text[:m.end()] + head + text[m.end():]
-    m = re.search(r"<html[^>]*>", text, re.I)
+    m = re.search(r"<html(?=[\s>])[^>]*>", text, re.I)
     if m:
         return text[:m.end()] + "<head>" + head + "</head>" + text[m.end():]
     return "<!doctype html><html><head>" + head + "</head><body>" + text + "</body></html>"
@@ -680,7 +688,7 @@ def export_plate(pid, printing=False):
     the file opens the print dialog when it is ready (the print view)."""
     meta = read_meta(pid)
     text = (plate_dir(pid) / "plate.html").read_text(encoding="utf-8")
-    bundle, total = {"data": {}, "files": {}, "json": {}}, 0
+    bundle, total = {"data": {}, "files": {}, "json": {}, "glossary": {}}, 0
     for path in meta.get("used", []):
         try:
             p = used_file(meta, path)
@@ -692,6 +700,8 @@ def export_plate(pid, printing=False):
                 bundle["json"][path[5:]] = {"json": read_json(p)}
             except PlateError as e:
                 bundle["json"][path[5:]] = {"error": str(e)}
+        elif path.startswith("glossary:"):
+            bundle["glossary"][path[9:]] = {"entries": glossarykit.read(p)}
         elif ext in datakit.DATA_EXT:
             try:
                 bundle["data"][path] = datakit.read_table(p)
@@ -1026,7 +1036,7 @@ class Handler(BaseHTTPRequestHandler):
         return host in {h.lower() for h in NET.hosts()}
 
     def cookie_name(self):
-        return f"plateview{self.server.server_address[1]}"
+        return serverkit.cookie_name("plateview", self.headers.get("Host"), self.server.server_address[1])
 
     def authorized(self):
         for part in self.headers.get("Cookie", "").split(";"):
@@ -1036,6 +1046,8 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def send(self, code, body, ctype="text/html; charset=utf-8", extra=None, csp=CSP_NONE, frame="DENY"):
+        if ctype.startswith("text/html"):  # a tab icon address for each document (serverkit.icon_html)
+            body = serverkit.icon_html(body, self.path)
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -1174,6 +1186,11 @@ class Handler(BaseHTTPRequestHandler):
                 obj = read_json(p)
                 self.app.use(meta, "json:" + path)
                 return self.send_json(200, {"path": path, "state": file_state(p), "json": obj})
+            if url.path == "/api/glossary":  # a GLOSSARY.md that the plate may read (--allow), as entries
+                path = (q.get("path") or [""])[0]
+                p = plate_file(meta, path)
+                self.app.use(meta, "glossary:" + path)
+                return self.send_json(200, {"path": path, "state": file_state(p), "entries": glossarykit.read(p)})
             if url.path == "/api/file":
                 path = (q.get("path") or [""])[0]
                 p = plate_file(meta, path)
@@ -1318,12 +1335,13 @@ def run_server(port):
 # Command line
 # --------------------------------------------------------------------------
 
-def link(port, path):
+def link(port, path, open_browser=True):
+    """The link with the access key. Without OPEN_BROWSER (--no-open), it has the port of the tunnel (serverkit.link_port)."""
     ensure_server(port)
     token = read_token(port)
     if not token:
         sys.exit("plateview: the server's access key is missing. Restart it: plateview --restart")
-    return f"http://{NET.link_host()}:{port}{path}" + ("&" if "?" in path else "?") + "t=" + token
+    return f"http://{NET.link_host()}:{NET.link_port(port, open_browser)}{path}" + ("&" if "?" in path else "?") + "t=" + token
 
 
 def read_source(src):
@@ -1406,7 +1424,10 @@ def main():
     s.add_argument("file")
     s = sub.add_parser("list", help="the plates")
     s.add_argument("--json", action="store_true")
-    for name in ("open", "keep", "delete"):
+    s = sub.add_parser("open", help="open a plate")
+    s.add_argument("id")
+    s.add_argument("--no-open", action="store_true", help="print the link without opening a browser (with the port of the SSH tunnel)")
+    for name in ("keep", "delete"):
         sub.add_parser(name).add_argument("id")
     s = sub.add_parser("export", help="save one HTML file with the data inside")
     s.add_argument("id")
@@ -1474,7 +1495,7 @@ def main():
                 meta = make_plate(text, allow, title, base, the_owner(), a.keep)
                 if pre and isinstance(pre.get("threads"), list) and pre["threads"]:
                     write_comments(meta["id"], {"threads": pre["threads"]})
-                url = link(port, f"/p/{meta['id']}")
+                url = link(port, f"/p/{meta['id']}", not a.no_open)
                 print(f"plateview: plate {meta['id']}  {meta['title']}")
                 print(url)
                 if not a.no_open:
@@ -1484,7 +1505,7 @@ def main():
             if not dj:
                 sys.exit(f"plateview: {a.dir} is not a deck folder (no deck.json, no project/deck.json).")
             meta = make_plate(build_deck(dj), [str(dj.parent), *a.allow], None, dj.parent, the_owner(), a.keep, deck=dj)
-            url = link(port, f"/p/{meta['id']}")
+            url = link(port, f"/p/{meta['id']}", not a.no_open)
             print(f"plateview: deck {meta['id']}  {meta['title']}  ({dj.parent})")
             print(url)
             if not a.no_open:
@@ -1527,9 +1548,10 @@ def main():
                 print("(the server is not running: the tab states are not known)")
         elif a.cmd == "open":
             read_meta(a.id)
-            url = link(port, f"/p/{a.id}")
+            url = link(port, f"/p/{a.id}", not a.no_open)
             print(url)
-            webbrowser.open(url)
+            if not a.no_open:
+                webbrowser.open(url)
         elif a.cmd == "keep":
             m = read_meta(a.id)
             m["kept"] = True
@@ -1568,7 +1590,7 @@ def main():
             dest.write_text(out, encoding="utf-8")
             print(f"plateview: exported plate {a.id} to {dest}")
         else:
-            url = link(port, "/")
+            url = link(port, "/", not a.no_open_top)
             print(url)
             if not a.no_open_top:
                 webbrowser.open(url)

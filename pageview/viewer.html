@@ -83,6 +83,11 @@ nav h4,aside h4{margin:4px 6px 8px;font-size:11px;text-transform:uppercase;lette
 #toc a.h3{padding-left:20px;font-size:12.5px}
 #toc a:hover{color:var(--fg);background:var(--sunken)}
 #toc a.cur{color:var(--accent);border-left-color:var(--accent)}
+#tabsBtn{margin-left:auto;font-size:10.5px;text-transform:none;letter-spacing:0;padding:0 7px;line-height:17px}
+#tabsBtn[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+body.kit-tabs #toc a:not(.h3){margin-top:3px}
+body.kit-tabs #toc a.tabon{color:var(--fg);background:var(--sunken)}
+body.kit-tabs #toc a.title{cursor:default;color:var(--fg);background:none;border-left-color:transparent}
 @media (max-width:900px){.shell{grid-template-columns:minmax(0,1fr)!important}nav#nav,aside{display:none!important}#main{grid-column:1}}
 
 /* ----- the page: a text column, and wide blocks that break out of it ----- */
@@ -248,7 +253,7 @@ body.chatopen aside{padding-bottom:calc(var(--kit-chat-h,min(62vh,540px)) + 40px
   </span>
 </header>
 <div class="shell">
-  <nav id="nav" aria-label="Contents"><h4>Contents</h4><div id="toc"></div></nav>
+  <nav id="nav" aria-label="Contents"><h4>Contents<button id="tabsBtn" type="button" title="Show one section at a time, as tabs (⌘/Ctrl+Shift+E)" hidden>Tabs</button></h4><div id="toc"></div></nav>
   <div id="main" tabindex="-1"><main id="doc"></main></div>
   <aside id="side">
     <h4><span id="counts">Comments</span></h4>

@@ -1188,7 +1188,7 @@ class Handler(BaseHTTPRequestHandler):
         return host.lower() in {h.lower() for h in allowed_hosts()}
 
     def cookie_name(self):
-        return f"pyview{self.server.server_address[1]}"
+        return serverkit.cookie_name("pyview", self.headers.get("Host"), self.server.server_address[1])
 
     def authorized(self):
         for part in self.headers.get("Cookie", "").split(";"):
@@ -1205,6 +1205,8 @@ class Handler(BaseHTTPRequestHandler):
                               f"<p style='font:15px system-ui,sans-serif;margin:32px'>{msg}</p>", csp=CSP_INDEX)
 
     def send(self, code, body, ctype="text/html; charset=utf-8", extra=None, csp=CSP_NONE):
+        if ctype.startswith("text/html"):  # a tab icon address for each document (serverkit.icon_html)
+            body = serverkit.icon_html(body, self.path)
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -1611,7 +1613,7 @@ def open_target(target, port, open_browser):
     p = check_target(target)
     root = grant_file(p, port, trust=p.is_file())
     rel = p.relative_to(root).as_posix() if p != root else ""
-    url = f"http://{link_host()}:{port}/" + (f"view?f={quote(rel)}" if p.is_file() else f"?d={quote(rel)}")
+    url = f"http://{link_host()}:{NET.link_port(port, open_browser)}/" + (f"view?f={quote(rel)}" if p.is_file() else f"?d={quote(rel)}")
     url += "&t=" + read_token(port)
     print(url)
     if open_browser:
@@ -1684,7 +1686,7 @@ def cmd_out(args):
 def cmd_remote(host, target, port, open_browser):
     """Start the viewer on another computer over SSH and open its link here. If the server there listens on
     a network address (PYVIEW_BIND), the link works as it is. If it listens on 127.0.0.1 only, open an SSH tunnel."""
-    inner = f"PYVIEW_PORT={port} pyview {shlex.quote(target)} --no-open"
+    inner = f"VIEWKIT_LINK_PREFIX=0 PYVIEW_PORT={port} pyview {shlex.quote(target)} --no-open"  # the port there, for the tunnel
     r = subprocess.run(["ssh", host, "zsh -lc " + shlex.quote(inner)], capture_output=True, text=True)
     links = [l for l in r.stdout.splitlines() if l.startswith("http")]
     if r.returncode or not links:
@@ -1745,7 +1747,7 @@ def main():
                f"Its log is {LOG}.")
     ap.add_argument("target", nargs="*", help="the .py files or folders to open (default: current folder); "
                                               "or: run FILE, out FILE, restart FILE, interrupt FILE")
-    ap.add_argument("--no-open", action="store_true", help="print the URL without opening a browser")
+    ap.add_argument("--no-open", action="store_true", help="print the URL without opening a browser (on a server with an SSH tunnel, with the port of the tunnel: see link_port in viewkit/serverkit.py)")
     ap.add_argument("--list", action="store_true", help="print the #> comment threads in the file and exit")
     ap.add_argument("--json", action="store_true", help="with --list, print JSON")
     ap.add_argument("--cell", type=int, help="with run or out: the cell number")

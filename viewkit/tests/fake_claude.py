@@ -2,7 +2,9 @@
 """A stand-in for the `claude` command that prints the same stream-json events. Used by the tests of mdview, pyview and
 pdfview and texview. The prompt can contain: SLOW (the answer takes a few seconds), EDIT (it appends a line to the file;
 for a PDF it adds a comment with `pdfview add`; for a .tex file it suggests "tight" -> "sharp" with `texview suggest`),
-FAIL (it exits with an error).
+FAIL (it exits with an error). Without -p it is an interactive session (Fix in terminal): it appends a line to
+README.md in its folder (not committed) and ends.
+Like claude, it stops when a word that is not an option comes after `--add-dir DIR` (it would be one more folder).
 With FAKE_CLAUDE_ACCOUNT_LOG, each run writes its CLAUDE_CONFIG_DIR (or "-") to that file.
 With FAKE_CLAUDE_MODEL_LOG, each run writes its ANTHROPIC_BASE_URL and ANTHROPIC_MODEL (or "-") to that file.
 The file is found in the system prompt of the app: pyview says "the file PATH (a .py file)", mdview and pdfview say
@@ -30,6 +32,13 @@ if os.environ.get("FAKE_CLAUDE_ACCOUNT_LOG"):  # the account of the run (claudek
 if os.environ.get("FAKE_CLAUDE_MODEL_LOG"):  # the Ollama model of the run (claudekit.ollama_env), or "- -"
     with open(os.environ["FAKE_CLAUDE_MODEL_LOG"], "a") as f:
         f.write((os.environ.get("ANTHROPIC_BASE_URL") or "-") + " " + (os.environ.get("ANTHROPIC_MODEL") or "-") + "\n")
+for i, a in enumerate(args[:-2]):  # like claude: each word after --add-dir DIR is one more folder, not the prompt
+    if a == "--add-dir" and not args[i + 2].startswith("-"):
+        sys.exit(f'"{args[i + 2][:40]}" was read as a value of --add-dir, not as a prompt')
+if "-p" not in args:  # an interactive session (improverun.py fix, Fix in terminal): a fix in README.md, not committed
+    with open("README.md", "a") as f:
+        f.write("\nA terminal fix by the fake Claude.\n")
+    sys.exit(0)
 prompt = args[args.index("-p") + 1]
 if prompt.startswith("/improve "):  # a run of the self-improving loop (improverun.py), in the worktree of a note
     words = prompt.split()
@@ -39,6 +48,7 @@ if prompt.startswith("/improve "):  # a run of the self-improving loop (improver
     if mode == "implement" and flag and not os.path.exists(flag):  # the first run asks a question and changes nothing
         open(flag, "w").close()
         print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.01,
+                          "session_id": f"fake-{mode}-{n}",
                           "result": "QUESTION: Which color?\n\n1. **Red**\n2. **Blue**"}), flush=True)
         sys.exit(0)
     if mode in ("implement", "change"):
@@ -56,7 +66,7 @@ if prompt.startswith("/improve "):  # a run of the self-improving loop (improver
         subprocess.run(["git", "commit", "-q", "-m", f"Fake {mode} for note #{n}\n\nNote: #{n}"], capture_output=True)
         text = f"The fake Claude made a {mode} in the README for note #{n}."
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": text,
-                      "total_cost_usd": 0.01, "duration_ms": 10}), flush=True)
+                      "session_id": f"fake-{mode}-{n}", "total_cost_usd": 0.01, "duration_ms": 10}), flush=True)
     sys.exit(0)
 if "--append-system-prompt" not in args:  # an Oracle run: /answer-comments "PATH", /answer-pdf "PATH", ...
     path = re.match(r'/[\w-]+ "?([^"]+)"?', prompt).group(1)

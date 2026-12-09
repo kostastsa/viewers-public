@@ -12,6 +12,7 @@ and viewkit as folders (one worktree and one branch for a proposal), the notes i
 It deletes its folder in tests/tmp at the end. Set VIEWKIT_KEEP_TMP=1 to keep it."""
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,7 @@ import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+os.environ["VIEWKIT_LINK_PREFIX"] = "0"  # the printed links keep the port of the server (serverkit.link_port)
 
 HERE = Path(__file__).resolve().parent
 KIT = HERE.parent
@@ -247,6 +249,35 @@ try:
               and ask.locator("textarea").count() == 1, pg.inner_text(".kitDashRuns"))
         check("the dashboard shows the failure with Try again", pg.locator(".kitDashAsk button", has_text="Try again").count() == 1,
               pg.inner_text(".kitDashRuns"))
+        # Fix in terminal: no window in the test (VIEWKIT_NO_OPEN), so the dashboard shows the command; the test runs it
+        # without a terminal. The stand-in Claude resumes the session of the failed run and leaves a fix that is not
+        # committed; the run commits it and tests again; the tests fail again (no "pass" file), and the session ends.
+        fx = pg.locator(".kitDashAsk button", has_text="Fix in terminal")
+        check("the failure has Fix in terminal", fx.count() == 1, pg.inner_text(".kitDashRuns"))
+        fx.click()
+        pg.wait_for_timeout(1000)
+        said = pg.inner_text(".kitDashErr")
+        check("without a window, the dashboard shows the command of the terminal session",
+              "improverun.py" in said and f" fix {APP} " in said, said)
+        fixcmd = shlex.split(said.split("terminal: ", 1)[-1])
+        r = subprocess.run(fixcmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
+        last = json.loads((tmp / "claude.jsonl").read_text().splitlines()[-1])
+        check("the terminal session resumes the session of the failed run", "-p" not in last and "--resume" in last
+              and last[last.index("--resume") + 1] == f"fake-implement-{m}", last)
+        _, wapp_m, _ = tree_of(m)
+        check("when the session ends, the run commits the fix and runs the tests again (they fail: the note stays failed)",
+              "terminal fix" in sh("git", "-C", str(wapp_m), "log", "-1", "-p").stdout
+              and status(m).get("state") == "failed", (r.stdout[-1200:], r.stderr[-600:]))
+        # Fix in terminal without the session of the run: a new session with the prompt. The prompt goes before
+        # --add-dir, because claude reads each word after --add-dir DIR as a folder (ERRORS.md E25).
+        sf = state / f"{APP}-{m}.json"
+        sf.write_text(json.dumps({k: v for k, v in status(m).items() if k != "session"}))
+        r = subprocess.run(fixcmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
+        last = json.loads((tmp / "claude.jsonl").read_text().splitlines()[-1])
+        check("without the session of the run, the terminal session gets the prompt (not as a folder of --add-dir)",
+              "--resume" not in last and "--add-dir" in last and last.index("--add-dir") + 2 == len(last)
+              and "read as a value of --add-dir" not in r.stdout + r.stderr, (last, r.stderr[-600:]))
+        pg.locator(".kitDashErr").evaluate("e => e.textContent = ''")
         (tmp / "pass").touch()
         ask.locator("textarea").fill("2, blue")
         ask.locator("button", has_text="Answer").click()

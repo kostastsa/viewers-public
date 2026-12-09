@@ -791,8 +791,8 @@ const kit = (() => {
     }, true);
     const LABEL = {queued: 'waits', working: 'Claude works', testing: 'tests run', preview: 'preview ready',
                    changing: 'Claude changes it', accepting: 'merging', shipped: 'shipped', rejecting: 'closing',
-                   rejected: 'rejected', question: 'question', failed: 'failed'};
-    const BUSY = ['queued', 'working', 'testing', 'changing', 'accepting', 'rejecting'];
+                   rejected: 'rejected', question: 'question', failed: 'failed', fixing: 'in the terminal'};
+    const BUSY = ['queued', 'working', 'testing', 'changing', 'accepting', 'rejecting', 'fixing'];
     let box = null, data = {drafts: [], runs: []}, known = null, timer = null, scope = 'all';
     const answers = {};  // the answers that the user writes, kept while the list draws again
     const btn = (label, cls, title) => { const b = h('button', cls, label); b.type = 'button'; if (title) b.title = title; return b; };
@@ -865,7 +865,7 @@ const kit = (() => {
         if (r.state === 'preview' && r.url) { const o = btn('Open', 'kitDashOpen', 'Open the preview tab'); o.addEventListener('click', () => window.open(r.url, '_blank')); row.append(o); }
         else if (r.issue) { const g = btn('GitHub', 'kitDashOpen', 'Open the note on GitHub'); g.addEventListener('click', () => window.open(r.issue, '_blank')); row.append(g); }
         if (r.error || r.message) row.title = (r.message || '') + (r.error ? '\n' + r.error : '');
-        if (r.state !== 'question' && r.state !== 'failed') return row;
+        if (r.state !== 'question' && r.state !== 'failed' && r.state !== 'fixing') return row;
         // Claude asks a question, or the run failed: the text, and a box for the answer
         const wrap = h('div', 'kitDashAsk');
         const q = h('div', 'kitDashQ');
@@ -887,6 +887,25 @@ const kit = (() => {
         ta.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); } });
         const line = h('div', 'kitDashAnswer');
         line.append(ta, go);
+        if (r.state !== 'question') {
+          // Fix in terminal: an interactive Claude session on the failed proposal; when it ends, the tests run again
+          const fx = btn('Fix in terminal', 'kitDashOpen kitDashFix',
+            'Open a terminal with Claude on this proposal. Claude resumes the failed run. When you quit Claude, the tests run again.');
+          fx.addEventListener('click', async () => {
+            fx.disabled = true;
+            let res = null;
+            try { res = await post({action: 'fix', n: r.n}); data = res; news(data.runs || []); draw(); }
+            catch (e) { if (box) box.querySelector('.kitDashErr').textContent = e.message || String(e); }
+            fx.disabled = false;
+            if (!res) return;
+            if (res.opened) tell(`A terminal opens with Claude on note #${r.n}. Quit Claude to test the proposal.`);
+            else {
+              const err = box && box.querySelector('.kitDashErr');
+              if (err) err.textContent = 'Run this command in a terminal: ' + (res.command || '');
+            }
+          });
+          line.append(fx);
+        }
         wrap.append(row, q, line);
         return wrap;
       }) : [h('div', 'kitDashEmpty', 'No runs yet.')]));
@@ -1074,6 +1093,33 @@ const kit = (() => {
     }, 2000);
   }
 
+  // ------------------------------------------------------------ the dark palette of a file
+  // A vivid dark palette with one hue: saturated accents, and backgrounds tinted by the same hue. The hash of the path
+  // picks one of 36 hues (10 degrees apart) and one of 3 lightness steps, so each document keeps its own color cue,
+  // and the same file has the same color in each app. Returns {bg, panel, border, code, claude, fg, muted, accent,
+  // hl, hl2} as CSS colors. mdview sets them as its variables. pageview maps them to its dark theme.
+  //   tune (optional): {hue, light, vivid} in place of the values from the path. hue 0-360, light the lift of the
+  //   backgrounds in lightness points (the path gives 0, 2.5 or 5), vivid a factor on the saturation (the path gives 1).
+  //   paletteTune(path) gives the values from the path. mdview uses tune for its color sliders (the Aa menu).
+  //   window.KIT_PALETTE (the default of this computer, from ~/.config/viewkit/palette.json, serverkit.palette_default_js)
+  //   replaces the values from the path that it has.
+  const PAL_HUES = 36, PAL_LIFTS = [0, 2.5, 5];
+  function paletteTune(path) {
+    let x = 0;
+    for (const ch of path || '') x = (x * 31 + ch.charCodeAt(0)) >>> 0;
+    return {hue: (x % PAL_HUES) * (360 / PAL_HUES), light: PAL_LIFTS[Math.floor(x / PAL_HUES) % PAL_LIFTS.length], vivid: 1,
+            ...(window.KIT_PALETTE || {})};
+  }
+  function palette(path, tune) {
+    const t = {...paletteTune(path), ...tune}, h = t.hue, up = t.light;
+    const c = (s, l) => `hsl(${h} ${+Math.min(100, s * t.vivid).toFixed(1)}% ${+l.toFixed(1)}%)`;
+    // yellow and green look lighter than blue at the same lightness: their comment marks get darker, for the text on them
+    const y = 6 * Math.max(0, Math.cos((h - 85) * Math.PI / 180)) ** 2;
+    return {bg: c(14, 13 + up), panel: c(10, 18 + up), border: c(45, 33 + up), code: c(30, 11 + up),
+            claude: c(30, 21 + up), fg: c(25, 92), muted: c(18, 69 + up / 2), accent: c(90, 72),
+            hl: c(45, 38 + up - y), hl2: c(55, 46 + up - y)};
+  }
+
   // ------------------------------------------------------------ the watermark (artkit.py)
   // Figures from /art/figures/ (manifest.json) down the left and right margins, drawn anew on every load as binary
   // drawings (f.line, or the silhouette f.mask) in the accent color of the page. Each side gets a stack of single
@@ -1084,6 +1130,8 @@ const kit = (() => {
   //   isBg(t)    true when the element t is the empty background of the page (a click there may vote)
   //   post(body) POST /api/art/vote with the header of the app; returns the JSON ({score})
   //   top        the y of the first figure (default 66), toast(msg) for errors
+  // The pointer over a figure shows a tip: its caption (f.caption in the manifest, two lines: the name with the figure
+  // numbers, then the kind and a short description), when it has one, and its score.
   // Without the art folder, the manifest is empty and nothing is drawn. The CSS is in kit.css (.kitWm, #kitWmVote).
   const WM_STACK = 10, WM_MAXH = 300;  // WM_MAXH: the tallest a figure is drawn, in px
   async function watermark({cols, isBg, post, top = 66, toast}) {
@@ -1153,21 +1201,33 @@ const kit = (() => {
       });
     };
     const signed = s => (s > 0 ? '+' : '') + s;
+    // The tip: the caption of the figure (f.caption, two lines: the name, then the kind and a short description),
+    // when the manifest has one. The score shows only on a figure without a caption, and for a short time after a vote.
+    const show = (it, score = false) => {
+      const cap = Array.isArray(it.f.caption) ? it.f.caption : [];
+      tip.replaceChildren(...cap.map((t, i) => { const d = h('div', i ? 'kitWmDesc' : 'kitWmName'); d.textContent = t; return d; }));
+      if (score || !cap.length) {
+        const s = h('div', cap.length ? 'kitWmScore' : '');
+        s.textContent = signed(it.s);
+        tip.appendChild(s);
+      }
+    };
     const vote = async (it, v) => {
       try {
         it.s = (await post({id: it.f.id, vote: v})).score;
-        tip.textContent = signed(it.s);
+        show(it, true);
         tip.classList.add('flash');
-        setTimeout(() => tip.classList.remove('flash'), 1200);
+        setTimeout(() => { tip.classList.remove('flash'); if (shown === it) show(it); }, 1200);
       } catch (e) { if (toast) toast(e.message); }
     };
-    let timer = 0;
+    let timer = 0, shown = null;
     document.addEventListener('mousemove', ev => {
       const it = hit(ev);
       document.body.classList.toggle('kit-wm-hover', !!it);
-      if (it) tip.textContent = signed(it.s);
-      tip.style.left = Math.min(ev.clientX + 14, root.clientWidth - 60) + 'px';
-      tip.style.top = Math.min(ev.clientY + 14, root.clientHeight - 30) + 'px';
+      if (it && it !== shown) show(it);
+      shown = it;
+      tip.style.left = Math.max(4, Math.min(ev.clientX + 14, root.clientWidth - tip.offsetWidth - 8)) + 'px';
+      tip.style.top = Math.max(4, Math.min(ev.clientY + 14, root.clientHeight - tip.offsetHeight - 8)) + 'px';
     });
     document.addEventListener('click', ev => {
       const it = ev.button === 0 && hit(ev);
@@ -1178,6 +1238,171 @@ const kit = (() => {
     return {layout};
   }
 
+  // The tab view (mdview, pageview): the document shows one top-level section at a time, in place of one long page.
+  // The document is a flat list of blocks: a heading, then the blocks of its section. The contents list of the app
+  // stays in the sidebar, and a click on an entry shows the tab of its heading. The other blocks get the class
+  // kit-tabaway (hidden on the screen, shown in print). They stay in the DOM, so the comment anchors still work.
+  //   The tabs: the level of a tab is the highest heading level. A lone heading at that level (the usual # title) is
+  //   not a tab: the tabs are at the next level, and every tab shows the lone heading (tv.lone, so that the app can
+  //   show its contents entry as a label, not as a link). The blocks before the first tab heading go into the first
+  //   tab: the title and its text do not get a tab of their own.
+  //   Sub-tabs: a very long tab (opts.long) with two or more headings at its next level (### under ##) becomes one
+  //   sub-tab for each of these headings. Each sub-tab shows the heads above it on top (t.pins), and the text before
+  //   the first sub-heading goes into the first sub-tab, with the same rule as the title. The rule applies again at
+  //   each level: a very long ### part with two or more #### headings becomes sub-tabs too, under the ## and the ###.
+  // opts (* necessary):
+  //   doc*: the element whose children are the blocks.
+  //   level*(e): the heading level (1–6) of a block, or 0 when the block is not a heading of the contents.
+  //   keep(e): true for a block that every tab shows (the title from the front matter, the footnotes).
+  //   key: the localStorage key of the choice (on or off) for this document. default: the start value when the user
+  //     made no choice, or a function that gives it at the first render (for example from the front matter). button: the button that turns the view on and off (aria-pressed). pager: the element after
+  //     the document that gets the Previous and Next buttons (give it the class kitTabPager).
+  //   scroll(): goes to the top of the tab after a change of tab (default: the top of the window).
+  //   onChange(): after a change (on or off, another tab), for example to update the contents or to measure charts.
+  //   long: the size from which a tab becomes sub-tabs (default 8000): the characters of its text, plus 1500 for each
+  //     block with a figure, a table or a chart. 0: no sub-tabs.
+  // ⌘/Ctrl+Shift+E turns the view on and off (⌘/Ctrl+E shows or hides the contents).
+  // Returns {on, tabs, current, lone, live(), set(on), split(), show(i), tabOf(node), reveal(node)}. live() is true
+  // when the view is on and the document has two tabs or more. split() reads the blocks again: call it after each new
+  // render. reveal(node) shows the tab of a node (a comment, a link target), true if it changed.
+  function tabView(opts) {
+    const {doc, level, keep = () => false, key, button, pager, long = 8000} = opts;
+    const scroll = opts.scroll || (() => window.scrollTo(0, 0));
+    const tv = {on: false, tabs: [], current: 0, lone: null, set, split, show, tabOf, reveal,
+      live: () => tv.on && tv.tabs.length > 1};
+    // curHead: the id of the head of the shown tab, so that a new render keeps the tab.
+    let curHead = null, first = true;
+    const label = t => {  // the text of the head, without the controls of the app in it
+      if (!t.head) return 'Start';
+      const c = t.head.cloneNode(true);
+      c.querySelectorAll('button, .pv-ui').forEach(x => x.remove());
+      return c.textContent.replace(/\s+/g, ' ').trim();
+    };
+
+    function split() {
+      const kids = [...doc.children], hs = kids.filter(e => !keep(e) && level(e));
+      const tabs = [];
+      let lone = null;
+      if (hs.length >= 2) {
+        let top = Math.min(...hs.map(level));
+        const tops = hs.filter(e => level(e) === top);
+        lone = tops.length === 1 ? tops[0] : null;
+        if (lone) top = Math.min(...hs.filter(e => e !== lone).map(level));
+        let cur = {head: null, blocks: []};
+        for (const e of kids) {
+          if (keep(e) || e === lone) continue;
+          if (level(e) && level(e) <= top) {
+            if (cur.head) { tabs.push(cur); cur = {head: e, blocks: []}; }
+            else cur.head = e;  // the text before the first tab heading stays in the first tab
+          }
+          cur.blocks.push(e);
+        }
+        tabs.push(cur);
+      }
+      tv.lone = lone;
+      tv.tabs = tabs.flatMap(t => subTabs(t));
+      const i = tabs.findIndex(t => t.head && t.head.id && t.head.id === curHead);
+      tv.current = i >= 0 ? i : Math.min(tv.current, Math.max(0, tabs.length - 1));
+      if (first && tabs.length) {  // the first render: the start value, and the tab of the link target (#id)
+        first = false;
+        if (stored == null && typeof opts.default === 'function') tv.on = !!opts.default();
+        let t = null;
+        try { t = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch (e) { /* bad hash */ }
+        const j = t && doc.contains(t) ? tabOf(t) : -1;
+        if (j >= 0) tv.current = j;
+      }
+      paint();
+    }
+
+    // A very long tab with two or more headings at its next level becomes sub-tabs, one for each heading, and the same
+    // again for each part (recursion). t.blocks: the own blocks of the part (the text before its head can come first),
+    // pins: the heads above it, which every sub-tab shows on top. The first sub-tab has the head of the part, its text
+    // and the first sub-part, and it has the name of the head.
+    const MEDIA = 'table, figure, img, svg, canvas, iframe, .pv-chart, .pv-table, .pv-grid, .pv-fig, .pv-figs, .pv-widget, .mdt';
+    const weight = bs => bs.reduce((n, b) => n + b.textContent.length + (b.matches(MEDIA) || b.querySelector(MEDIA) ? 1500 : 0), 0);
+    function subTabs(t, pins = []) {
+      const whole = [{head: t.head, blocks: [...pins, ...t.blocks], pins}];
+      if (!long || !t.head) return whole;
+      const lv = level(t.head), after = t.blocks.slice(t.blocks.indexOf(t.head) + 1), inner = after.filter(e => level(e) > lv);
+      if (!inner.length) return whole;
+      const sub = Math.min(...inner.map(level)), subs = inner.filter(e => level(e) === sub);
+      if (subs.length < 2 || weight(t.blocks) < long) return whole;
+      const intro = t.blocks.slice(0, t.blocks.length - after.length), parts = [];
+      for (const e of after) {
+        if (subs.includes(e)) parts.push({head: e, blocks: []});
+        (parts.length ? parts[parts.length - 1].blocks : intro).push(e);
+      }
+      const inPins = [...pins, t.head], out = parts.flatMap(x => subTabs(x, inPins));
+      out[0] = {head: t.head, blocks: [...pins, ...intro, ...out[0].blocks.slice(inPins.length)], pins};
+      return out;
+    }
+
+    function paint() {
+      const live = tv.live();
+      document.body.classList.toggle('kit-tabs', live);
+      const t = tv.tabs[tv.current], shown = new Set(live && t ? t.blocks : []);  // a pinned head is in each of its sub-tabs
+      tv.tabs.forEach(x => x.blocks.forEach(b => b.classList.toggle('kit-tabaway', live && !shown.has(b))));
+      curHead = t && t.head ? t.head.id : null;
+      if (button) { button.hidden = tv.tabs.length < 2; button.setAttribute('aria-pressed', String(tv.on)); }
+      if (pager) {
+        pager.replaceChildren();
+        pager.hidden = !live;
+        const go = (i, cls, arrow) => {
+          const text = label(tv.tabs[i]), b = h('button', cls, cls === 'prev' ? arrow + ' ' + text : text + ' ' + arrow);
+          b.type = 'button';
+          b.title = (cls === 'prev' ? 'Previous tab: ' : 'Next tab: ') + text;
+          b.onclick = () => show(i);
+          pager.append(b);
+        };
+        if (live && tv.current > 0) go(tv.current - 1, 'prev', '←');
+        if (live && tv.current < tv.tabs.length - 1) go(tv.current + 1, 'next', '→');
+      }
+      if (opts.onChange) opts.onChange();
+    }
+
+    function show(i, noScroll) {
+      if (!tv.on || i < 0 || i >= tv.tabs.length || i === tv.current) return false;
+      tv.current = i;
+      paint();
+      if (!noScroll) scroll();
+      return true;
+    }
+
+    // The tab of a node. A pinned head is in each of its sub-tabs: the head itself (a contents entry) gives the first
+    // sub-tab, and a node in the head (a comment) keeps the shown sub-tab.
+    function tabOf(node) {
+      let e = node && node.nodeType === 3 ? node.parentElement : node;
+      while (e && e.parentElement !== doc) e = e.parentElement;
+      if (!e) return -1;
+      const t = tv.tabs[tv.current];
+      if (e !== node && t && t.blocks.includes(e)) return tv.current;
+      return tv.tabs.findIndex(x => x.blocks.includes(e));
+    }
+
+    function reveal(node) {
+      return show(tabOf(node), true);
+    }
+
+    function set(on) {
+      tv.on = !!on;
+      try { if (key) localStorage.setItem(key, tv.on ? 'on' : 'off'); } catch (e) { /* not kept */ }
+      split();
+      scroll();
+    }
+
+    let stored = null;
+    try { stored = key ? localStorage.getItem(key) : null; } catch (e) { /* no storage */ }
+    tv.on = stored ? stored === 'on' : opts.default === true;
+    if (button) button.addEventListener('click', () => set(!tv.on));
+    document.addEventListener('keydown', ev => {
+      if (!(ev.metaKey || ev.ctrlKey) || !ev.shiftKey || ev.altKey || ev.code !== 'KeyE' || ev.defaultPrevented) return;
+      if (tv.tabs.length < 2) return;
+      ev.preventDefault();
+      set(!tv.on);
+    });
+    return tv;
+  }
+
   return {title, chatAttention, chatPanel, md, typeset, mathPrune, tab, iconURL, docTitle, crumbs, copyText, improveDash,
-    previewBand, watermark};
+    previewBand, palette, paletteTune, watermark, tabView};
 })();

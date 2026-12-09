@@ -72,6 +72,30 @@ const PV = (() => {
     toast(done ? 'Copied ' + what + '.' : 'The browser does not allow Copy here.');
   }
 
+  // ------------------------------------------------------------ the selected cell
+  // A click on a cell of a table or a grid selects it (td.sel). A second click on the cell, Esc, or a click out of
+  // the cells clears the selection, and CTX.cellClear() tells the app (to hide its comment button). A click in
+  // CTX.keepCell (a CSS selector, for example the comment button of the app) keeps the selection.
+  const CELL_TD = '.pv-table td[data-col], .pv-grid td[data-r]';
+  function clearCell() {
+    const tds = document.querySelectorAll('.pv-table td.sel, .pv-grid td.sel');
+    if (!tds.length) return;
+    for (const td of tds) {
+      td.classList.remove('sel');
+      const b = td.closest('.pv-table');
+      if (b && b.pvUnsel) b.pvUnsel();
+    }
+    if (CTX.cellClear) CTX.cellClear();
+  }
+  // a click on the selected cell, with no words selected in it, clears the selection
+  const reclick = td => td.classList.contains('sel') && !String(getSelection()).trim() && (clearCell(), true);
+  document.addEventListener('mousedown', ev => {
+    const t = ev.target;
+    if (!(t instanceof Element) || t.closest(CELL_TD) || (CTX.keepCell && t.closest(CTX.keepCell))) return;
+    clearCell();
+  });
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape') clearCell(); });
+
   // ------------------------------------------------------------ numbers
   const NUM = /^\s*([+-]?(?:\d[\d,]*\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(%?)\s*(?:(?:±|\+-|\+\/-)\s*((?:\d[\d,]*\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*%?)?\s*$/;
   // A cell of a Markdown table: {v: the sort value, num, sd, html, text}
@@ -112,6 +136,7 @@ const PV = (() => {
                filter: '', sel: null};
     const box = el('div', 'pv-table pv-gen'), bar = el('div', 'tbar pv-ui'), wrap = el('div', 'twrap');
     box.dataset.table = model.key;
+    box.pvUnsel = () => { T.sel = null; };
     const table = el('table'), thead = el('thead'), tbody = el('tbody');
     table.append(thead, tbody);
     wrap.append(table);
@@ -208,7 +233,7 @@ const PV = (() => {
           if (CTX.cellThreads && CTX.cellThreads(anchor).length) td.classList.add('cmt');
           if (T.sel && T.sel.row === r.key && T.sel.col === c.k) td.classList.add('sel');
           td.addEventListener('click', ev => {
-            if (ev.target.closest('a')) return;
+            if (ev.target.closest('a') || reclick(td)) return;
             T.sel = {row: r.key, col: c.k};
             box.querySelectorAll('td.sel').forEach(x => x.classList.remove('sel'));
             td.classList.add('sel');
@@ -582,7 +607,7 @@ const PV = (() => {
         render(); return;
       }
       const td = ev.target.closest('td[data-r]');
-      if (td) {
+      if (td && !reclick(td)) {
         table.querySelectorAll('td.sel').forEach(x => x.classList.remove('sel'));
         td.classList.add('sel');
         const r = {key: td.dataset.r}, c = {key: td.dataset.c};
@@ -624,7 +649,9 @@ const PV = (() => {
     const span = hi - lo, step0 = Math.pow(10, Math.floor(Math.log10(span / n))), err = span / n / step0;
     const step = step0 * (err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1);
     const out = [];
-    for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(+v.toPrecision(12));
+    // k × step, not a sum of steps, and a value next to 0 is 0: else a tick can read -5.55112e-17
+    for (let k = Math.ceil(lo / step - 1e-9), v = k * step; v <= hi + step * 1e-9; k++, v = k * step)
+      out.push(Math.abs(v) < step * 1e-9 ? 0 : +v.toPrecision(12));
     return out;
   }
   function chartWidget(host, d, e) {
@@ -647,7 +674,8 @@ const PV = (() => {
     } else for (const y of yks) add(y, d.rows.map(r => ({x: r[idx[xk]], y: r[idx[y]], e: ek && yks.length === 1 ? r[idx[ek]] : null})));
     for (const s of series) s.pts = s.pts.filter(p => typeof p.y === 'number' && (catX || typeof p.x === 'number'));
     const cats = catX ? [...new Set(series.flatMap(s => s.pts.map(p => String(p.x))))] : null;
-    const H = +(opt(e, 'height') || 320), L = 56, R = 16, Tp = 12, B = 44;
+    const H0 = +(opt(e, 'height') || 320), L = 56, R = 16, Tp = 12;
+    let H = H0, B = 44;  // the height and the bottom margin grow when the labels of the x axis turn
     let W = 760;  // the width of the drawing: the width of the chart on the screen, so the labels keep their size
     const box = el('div', 'pv-chart pv-gen'), legend = el('div', 'legend pv-ui'), svg = sv('svg', {viewBox: `0 0 ${W} ${H}`, role: 'img'});
     const tip = el('div', 'tip');
@@ -662,6 +690,20 @@ const PV = (() => {
     function draw() {
       const bw = box.offsetWidth;  // the layout width: a scale (a slide of a deck) does not change it
       if (bw > 0) W = Math.max(320, Math.round(bw - 28));
+      // The labels of categories: horizontal when they fit in their band, else turned by 40 degrees (and only every
+      // step-th label when the bands are very narrow), so the labels never go over each other.
+      const short = c => (c.length > 14 ? c.slice(0, 13) + '…' : c);
+      let turn = false, step = 1;
+      H = H0; B = 44;
+      if (cats && cats.length) {
+        const band = (W - L - R) / cats.length, long = Math.max(...cats.map(c => short(c).length)) * 6.4;
+        if (long > band - 6) {
+          turn = true;
+          step = Math.max(1, Math.ceil(15 / band));
+          const extra = Math.round(long * 0.64);  // sin 40°
+          H = H0 + extra; B = 44 + extra;
+        }
+      }
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
       svg.replaceChildren();
       const on = series.filter(s => s.on);
@@ -697,7 +739,13 @@ const PV = (() => {
         sv('text', {x: L - 8, y: y + 4, 'text-anchor': 'end', class: 'tk'}, svg).textContent = fmtNum(v);
       }
       sv('line', {x1: L, x2: W - R, y1: H - B, y2: H - B, class: 'ax'}, svg);
-      if (cats) cats.forEach(c => { sv('text', {x: cx(c), y: H - B + 16, 'text-anchor': 'middle', class: 'tk'}, svg).textContent = c.length > 14 ? c.slice(0, 13) + '…' : c; });
+      if (cats) cats.forEach((c, i) => {
+        if (i % step) return;
+        const t = turn ? sv('text', {x: cx(c), y: H - B + 12, 'text-anchor': 'end', class: 'tk', transform: `rotate(-40 ${cx(c)} ${H - B + 12})`}, svg)
+                       : sv('text', {x: cx(c), y: H - B + 16, 'text-anchor': 'middle', class: 'tk'}, svg);
+        t.textContent = short(c);
+        if (short(c) !== c) sv('title', {}, t).textContent = c;
+      });
       else {
         const xt = logX ? niceTicks(Math.ceil(xlo), Math.floor(xhi), Math.max(1, Math.floor(xhi) - Math.ceil(xlo))).map(v => Math.pow(10, v)) : niceTicks(xlo, xhi, 6);
         for (const v of xt) { const x = px(v); if (x < L - 1 || x > W - R + 1) continue; sv('text', {x, y: H - B + 16, 'text-anchor': 'middle', class: 'tk'}, svg).textContent = fmtNum(v); }
@@ -949,7 +997,7 @@ const PV = (() => {
 
   // ------------------------------------------------------------ enhance a rendered page
   // ctx: {file, data(src) -> Promise<{columns, rows}>, cellThreads(anchor) -> [ids], cellClick(anchor, td, text),
-  //       toast(msg), theme() -> 'light' | 'dark', keepTables, widgets}
+  //       cellClear(), keepCell (a CSS selector), toast(msg), theme() -> 'light' | 'dark', keepTables, widgets}
   // keepTables: true leaves the Markdown tables as pandoc wrote them (mdview styles them in place, so its comments and
   // changes stay on the cells). widgets: false leaves a widget block as code (a viewer without the /widget route).
   async function enhance(root, ctx) {

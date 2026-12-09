@@ -174,13 +174,32 @@ function locate(text, an) {
 }
 
 // ------------------------------------------------------------ highlights on the pages
+// The boxes of a range, with no overlap. getClientRects gives the box of each span that is fully in the range and
+// also the box of its text, and the boxes of two lines can overlap. A part of a mark with two semi-transparent boxes
+// is darker. Thus: one box for each part of a line, and a lower line starts at the bottom of the line above it.
+function markRects(rects) {
+  const rs = [...rects].filter(r => r.width >= 1 && r.height >= 1)
+    .map(r => ({l: r.left, t: r.top, r: r.right, b: r.bottom})).sort((p, q) => p.t - q.t || p.l - q.l);
+  const out = [];
+  for (const r of rs) {
+    const same = out.find(o => Math.min(o.b, r.b) - Math.max(o.t, r.t) > 0.5 * Math.min(o.b - o.t, r.b - r.t)
+      && r.l <= o.r + 1 && r.r >= o.l - 1);
+    if (same) Object.assign(same, {l: Math.min(same.l, r.l), t: Math.min(same.t, r.t), r: Math.max(same.r, r.r), b: Math.max(same.b, r.b)});
+    else out.push(r);
+  }
+  out.sort((p, q) => p.t - q.t);
+  for (let i = 1; i < out.length; i++)
+    for (let j = 0; j < i; j++)
+      if (out[j].r > out[i].l && out[j].l < out[i].r && out[j].b > out[i].t) out[i].t = Math.min(out[j].b, out[i].b);
+  return out.filter(r => r.b - r.t >= 1).map(r => ({left: r.l, top: r.t, width: r.r - r.l, height: r.b - r.t}));
+}
+
 function paintMarks(pg) {
   if (pg.state !== 'done' || !S.doc) return;
   pg.marks.replaceChildren();
   const box = pg.el.getBoundingClientRect();
   const draw = (a, b, cls, tid) => {
-    for (const r of pv.rangeOf(pg, a, b).getClientRects()) {
-      if (r.width < 1 || r.height < 1) continue;
+    for (const r of markRects(pv.rangeOf(pg, a, b).getClientRects())) {
       const d = el('div', cls);
       d.style.left = (r.left - box.left) + 'px';
       d.style.top = (r.top - box.top) + 'px';
@@ -220,7 +239,7 @@ function paintMarks(pg) {
     if (S.lost.delete(t.id)) lostChanged = true;
     draw(loc.a, loc.b, t.id === S.active ? 'active' : '', t.id);
   }
-  for (const h of S.doc.highlights || []) {  // a highlight: green; a click opens its menu
+  for (const h of S.doc.highlights || []) {  // a highlight: in its color (green by default); a click opens its menu
     if (!h.anchor || h.anchor.page !== pg.n || (S.comp && S.comp.fromHighlight === h.id)) continue;
     const loc = h.anchor.box ? null : locate(pg.text.s, h.anchor);
     if (!h.anchor.box && !loc) continue;
@@ -236,7 +255,8 @@ function paintMarks(pg) {
         d.append(tab);
       }
       d.dataset.h = h.id;
-      d.title = 'Highlight (click: comment or remove)';
+      d.dataset.c = h.color || 'green';
+      d.title = 'Highlight (click: color, comment or remove)';
       d.style.pointerEvents = h.anchor.box ? 'none' : '';
       d.addEventListener('click', ev => { ev.stopPropagation(); openHmenu(h, ev); });
     }
@@ -294,7 +314,7 @@ function renderThreads() {
   if (typeof paintOracle === 'function') paintOracle();
   kit.tab({open: nOpen});
   const frag = document.createDocumentFragment();
-  if (S.comp && S.comp.type === 'general') frag.append(composer('Comment on the file'));
+  if (S.comp && S.comp.type === 'general') frag.append(composer('Comment'));
   $('resolveAllBtn').hidden = !ts.length;
   $('resolveAllBtn').textContent = `Resolve all (${ts.length})`;
   if (!ts.length && !(S.comp && S.comp.type === 'general')) {
@@ -547,13 +567,35 @@ async function highlightSelection() {
   $('selbar').style.display = 'none';
   getSelection().removeAllRanges();
   const {page, quote, prefix, suffix} = an;
-  if (await op({op: 'highlight', anchor: {page, quote, prefix, suffix}})) toast('Highlighted.', 'Undo', undo);
+  const body = {op: 'highlight', anchor: {page, quote, prefix, suffix}};
+  if (hcolor !== 'green') body.color = hcolor;
+  if (await op(body)) toast('Highlighted.', 'Undo', undo);
 }
+// The color of the next highlight: the last color that the user chose in the menu of a highlight
+const HL_COLORS = ['green', 'blue', 'purple', 'pink', 'orange'];
+let hcolor = HL_COLORS.includes(stored('hcolor')) ? stored('hcolor') : 'green';
+$('hbtn').dataset.c = hcolor;
 $('hbtn').addEventListener('mousedown', ev => ev.preventDefault());
 $('hbtn').addEventListener('click', highlightSelection);
+for (const c of HL_COLORS) {  // the color dots in the menu of a highlight
+  const b = el('button', 'sw');
+  b.type = 'button';
+  b.dataset.c = c;
+  b.title = c[0].toUpperCase() + c.slice(1) + ' (also for the next highlights)';
+  b.addEventListener('click', async () => {
+    const h = hmenuFor;
+    closeHmenu();
+    hcolor = c;
+    store('hcolor', c);
+    $('hbtn').dataset.c = c;
+    if (h && (h.color || 'green') !== c) await op({op: 'recolor', highlight: h.id, color: c}, 'Color changed.');
+  });
+  $('hcolors').append(b);
+}
 let hmenuFor = null;  // the highlight of the open menu
 function openHmenu(h, ev) {
   hmenuFor = h;
+  for (const b of $('hcolors').children) b.classList.toggle('on', b.dataset.c === (h.color || 'green'));
   const m = $('hmenu');
   m.style.display = 'flex';
   m.style.left = Math.min(window.innerWidth - m.offsetWidth - 8, ev.clientX + 6) + 'px';

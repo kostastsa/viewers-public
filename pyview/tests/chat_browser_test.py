@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+os.environ["VIEWKIT_LINK_PREFIX"] = "0"  # the printed links keep the port of the server (serverkit.link_port)
 
 HERE = Path(__file__).resolve().parent
 PYVIEW = str(HERE.parent / "pyview.py")
@@ -198,6 +199,57 @@ try:
         pg.keyboard.press("h")
         pg.wait_for_selector('.cell[data-idx="2"] .src', timeout=5000)
         check("the key h hides and shows the code", nb.read_text() == ORIGINAL)
+        # Hide code (header button, or Shift+H): the code of all the code cells goes out of view, and the file does not change
+        srcs = pg.locator(".cell.codec .src")
+        pg.locator("#codeBtn").click()
+        check("Hide code hides the code of all the code cells",
+              srcs.count() >= 5 and not any(srcs.nth(i).is_visible() for i in range(srcs.count())))
+        check("and keeps the titles and the markdown", pg.locator(".cell.codec .chead .title").first.is_visible()
+              and pg.locator(".cell.mdc .md").first.is_visible())
+        check("the button then says Show code, and the file does not change",
+              pg.locator("#codeBtn").inner_text() == "Show code" and nb.read_text() == ORIGINAL)
+        pg.reload()
+        pg.wait_for_selector(".cell")
+        check("the viewer keeps the choice after a reload", pg.locator("#codeBtn").inner_text() == "Show code"
+              and not pg.locator('.cell[data-idx="2"] .src').is_visible())
+        pg.locator('.cell[data-idx="2"] .chead').click()
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector(".cm-editor", timeout=5000)
+        check("Enter still opens the editor when the code is hidden", pg.locator(".cm-editor").is_visible())
+        pg.keyboard.press("Escape")
+        pg.wait_for_selector(".cm-editor", state="detached", timeout=5000)
+        pg.locator("#codeBtn").click()
+        check("Show code shows the code again", pg.locator('.cell[data-idx="2"] .src').is_visible()
+              and pg.locator("#codeBtn").inner_text() == "Hide code")
+        pg.keyboard.press("Shift+H")
+        check("Shift+H hides the code of all the cells", not pg.locator('.cell[data-idx="2"] .src').is_visible())
+        pg.keyboard.press("Shift+H")
+        check("Shift+H again shows it", pg.locator('.cell[data-idx="2"] .src').is_visible() and nb.read_text() == ORIGINAL)
+        # pyview#51: the editor of a code cell has the same colors as the view (the same tokenizer and the same tk- classes)
+        spans = ("els => els.map(e => [e.textContent, e.className, getComputedStyle(e).color, getComputedStyle(e).fontStyle])"
+                 ".filter(t => t[0].trim())")
+        view_tk = pg.locator('.cell[data-idx="5"] .src .ln code span').evaluate_all(spans)
+        pg.locator('.cell[data-idx="5"] .src').dblclick()
+        pg.wait_for_selector(".cm-editor", timeout=5000)
+        edit_tk = pg.locator('.cm-content span[class*="tk-"]').evaluate_all(spans)
+        check("the editor colors the code as the view does", len(view_tk) >= 5 and edit_tk == view_tk
+              and ["float", "tk-bi"] in [t[:2] for t in edit_tk], str(view_tk) + " / " + str(edit_tk))
+        # pyview#52: a code cell has a gray background (no tint), clearly different from the page, in the view and in the editor
+        rgb = "e => getComputedStyle(e).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number)"
+        for scheme in ("dark", "light"):
+            pg.emulate_media(color_scheme=scheme)
+            cell, page_bg = pg.locator(".cm-editor").evaluate(rgb), pg.locator("body").evaluate(rgb)
+            view_bg = pg.locator('.cell[data-idx="3"] .src').evaluate(rgb)
+            check(f"a code cell is gray and different from the page ({scheme})",
+                  cell == view_bg and max(cell) - min(cell) <= 3 and abs(sum(cell) - sum(page_bg)) >= 36,
+                  f"{cell} {view_bg} {page_bg}")
+        pg.emulate_media(color_scheme="no-preference")
+        pg.locator(".cm-content").press("End")
+        pg.keyboard.type("  # new")
+        check("the editor colors a new comment at once", pg.locator('.cm-content span.tk-com').last.inner_text() == "# new")
+        pg.locator(".editor .bar button", has_text="Discard").click()
+        pg.wait_for_selector(".cm-editor", state="detached", timeout=5000)
+        check("the file does not change after Discard", nb.read_text() == ORIGINAL)
         # the dashboard (⌘/Ctrl+Shift+.): a message of the improver (a question of Claude) has the mono font of pyview
         pg.route("**/api/improve/dash*", lambda r: r.fulfill(json={"drafts": [], "auto": True, "runs": [
             {"n": 7, "title": "A note", "state": "question", "message": "QUESTION: Which one?\n\n1. The first\n2. The second"}]}))
